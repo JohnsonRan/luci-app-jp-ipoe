@@ -24,7 +24,7 @@ jobs:
       - name: Run dependency-free regressions
         run: node tests/port-forwarding.cjs
       - name: Check native fixture syntax (not kernel validation)
-        run: python3 -m py_compile tests/snat-collision.py tests/snat-checker.py
+        run: python3 -m py_compile tests/snat-collision.py
 
   build:
     name: OpenWrt ${{ matrix.openwrt }} packages

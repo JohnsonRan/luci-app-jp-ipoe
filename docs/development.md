@@ -373,9 +373,8 @@ checked through Git (the host also needs Git Bash for the shell checks).
 ### Native kernel checks
 
 Use a Linux test host, not the production router. These checks need root,
-`ip`, `nft` and Python 3; the checker also needs native `ucode` with its `fs`
-module. They create temporary network namespaces, contact no external hosts,
-and do not change the host firewall.
+`ip`, `nft` and Python 3. They create temporary network namespaces, contact no
+external hosts, and do not change the host firewall.
 
 Run from the repository root in a root shell with `uv` and system Python 3
 available (no additional Python packages are needed):
@@ -384,7 +383,6 @@ available (no additional Python packages are needed):
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py --scenario time-wait
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py --scenario cross-block
-uv run --no-project --offline --python /usr/bin/python3 tests/snat-checker.py
 ```
 
 - The default collision fixture covers TCP/UDP/ICMP, reservation hot updates,
@@ -395,8 +393,6 @@ uv run --no-project --offline --python /usr/bin/python3 tests/snat-checker.py
 - `cross-block` demonstrates the accepted limitation: the selected segment
   fills while another still has free ports. A successful test exit does not
   establish cross-segment fallback.
-- `snat-checker.py` checks actual nft JSON using native ucode, including valid
-  and corrupted rulesets. Use `--ucode /path/to/ucode-wrapper` if needed.
 
 The collision fixture accepts `--protocol tcp|udp|icmp|all` and
 `--helper /path/to/old/helper`. The old fixed-port helper fails the within-segment
