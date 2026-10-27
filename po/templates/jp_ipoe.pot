@@ -497,3 +497,27 @@ msgstr ""
 
 msgid "Read-only access: adding and deleting forwards is disabled."
 msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:322
+msgid "Route UDP via PPPoE"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:322
+msgid "Send new LAN IPv4 UDP flows (games, voice) through the PPPoE interface in the WAN zone; TCP and excluded ports stay on MAP-E. Gives UDP full ports and lower latency when MAP-E is congested. Needs exactly one WAN PPPoE interface; changing it restarts MAP-E on Apply."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:326
+msgid "UDP Ports Kept on MAP-E"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:326
+msgid "Destination UDP ports that stay on MAP-E (single ports, space-separated). Default keeps DNS, NTP and QUIC (443) on MAP-E so web and video downloads keep IPoE bandwidth."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
+msgid "Liberal TCP Conntrack"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
+msgid "Set nf_conntrack_tcp_be_liberal=1 so out-of-window TCP packets (common with flow offloading) are not marked invalid and dropped by fw4. Applied on Apply without restarting MAP-E; removed on Stop."
+msgstr ""

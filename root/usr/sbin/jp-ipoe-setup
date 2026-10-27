@@ -33,6 +33,15 @@ IFACE_DOWN_WAIT_TIMEOUT="4"
 MAPE_UP_WAIT_TIMEOUT="20"
 UNINSTALL_WAIT_TIMEOUT="30"
 IFACE_STATE_POLL_INTERVAL="1"
+# UDP via PPPoE: one ct/meta mark bit, outside fw4/Tailscale's 0x00ff0000.
+UDP_SPLIT_MARK="0x10000000"
+UDP_SPLIT_TABLE="4600"
+UDP_SPLIT_PRIORITY="4600"
+UDP_SPLIT_NFT="/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft"
+UDP_SPLIT_RULE="jp_ipoe_udp_rule"
+UDP_SPLIT_ROUTE="jp_ipoe_udp_route"
+TCP_LIBERAL_SYSCTL="/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf"
+TCP_LIBERAL_PROC="/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal"
 
 log() {
 	logger -t "$LOG_TAG" "$@"
@@ -509,6 +518,142 @@ setup_pppoe_fallback_metrics() {
 	uci commit network
 }
 
+# UDP via PPPoE needs exactly one PPPoE uplink in the selected WAN zone.
+find_udp_split_pppoe() {
+	local sections
+	sections="$(find_wan_pppoe_sections)" || return 1
+	case "$sections" in
+		'') log_err "UDP via PPPoE needs a PPPoE interface in the WAN firewall zone."; return 1 ;;
+		*' '*) log_err "UDP via PPPoE found several WAN PPPoE interfaces ($sections); refusing to guess."; return 1 ;;
+	esac
+	printf '%s' "$sections"
+}
+
+find_lan_device() {
+	local dev
+	network_get_device dev lan || dev="$(uci -q get network.lan.device 2>/dev/null)"
+	[ -n "$dev" ] || { log_err "Cannot determine the LAN device for UDP via PPPoE."; return 1; }
+	printf '%s' "$dev"
+}
+
+# fw4 include (inside table inet fw4): mark new LAN IPv4 UDP flows so the
+# policy rule routes them via PPPoE; TCP and excluded ports stay on MAP-E.
+render_udp_split_nft() {
+	local lan_dev="$1" ports dport=""
+	ports="$(printf '%s' "$UDP_PPPOE_EXCLUDE_PORTS" | awk '{ $1 = $1; gsub(/ /, ", "); print }')"
+	[ -z "$ports" ] || dport="udp dport != { $ports } "
+	cat <<EOF
+# Managed by luci-app-jp-ipoe (UDP via PPPoE); regenerated on Apply.
+chain jp_ipoe_udp_pppoe {
+	type filter hook prerouting priority mangle - 1; policy accept;
+	iifname "$lan_dev" meta nfproto ipv4 ct state new meta l4proto udp ${dport}ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | $UDP_SPLIT_MARK
+	iifname "$lan_dev" ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK meta mark set meta mark | $UDP_SPLIT_MARK
+}
+EOF
+}
+
+# Prints the owned UCI state as "key value" lines for writes and comparison.
+udp_split_uci_state() {
+	cat <<EOF
+network.$UDP_SPLIT_RULE rule
+network.$UDP_SPLIT_RULE.mark $UDP_SPLIT_MARK/$UDP_SPLIT_MARK
+network.$UDP_SPLIT_RULE.lookup $UDP_SPLIT_TABLE
+network.$UDP_SPLIT_RULE.priority $UDP_SPLIT_PRIORITY
+network.$UDP_SPLIT_ROUTE route
+network.$UDP_SPLIT_ROUTE.interface $1
+network.$UDP_SPLIT_ROUTE.target 0.0.0.0/0
+network.$UDP_SPLIT_ROUTE.table $UDP_SPLIT_TABLE
+EOF
+}
+
+# Written during the start pipeline; bringup's ifup reloads netifd (rule and
+# route) and its fw4 reload loads the include.
+apply_udp_split() {
+	local pppoe lan_dev content key value
+	[ "$UDP_VIA_PPPOE" = 1 ] || { remove_udp_split; return; }
+	pppoe="$(find_udp_split_pppoe)" || return 1
+	lan_dev="$(find_lan_device)" || return 1
+	content="$(render_udp_split_nft "$lan_dev")"
+	if [ "$(cat "$UDP_SPLIT_NFT" 2>/dev/null)" != "$content" ]; then
+		mkdir -p "${UDP_SPLIT_NFT%/*}" &&
+		printf '%s\n' "$content" > "$UDP_SPLIT_NFT.tmp" &&
+		mv "$UDP_SPLIT_NFT.tmp" "$UDP_SPLIT_NFT" || {
+			rm -f "$UDP_SPLIT_NFT.tmp"
+			log_err "Cannot write $UDP_SPLIT_NFT."
+			return 1
+		}
+	fi
+	while read -r key value; do
+		uci set "$key=$value" || return 1
+	done <<EOF
+$(udp_split_uci_state "$pppoe")
+EOF
+	uci commit network || return 1
+	log "UDP via PPPoE: new LAN IPv4 UDP flows use $pppoe (excluded ports: ${UDP_PPPOE_EXCLUDE_PORTS:-none})."
+}
+
+# Remove owned state only; reload just what changed so teardown takes effect.
+remove_udp_split() {
+	local section net=0
+	if [ -e "$UDP_SPLIT_NFT" ]; then
+		rm -f "$UDP_SPLIT_NFT" || return 1
+		fw4 reload 2>/dev/null || return 1
+		log "Removed UDP via PPPoE firewall include."
+	fi
+	for section in "$UDP_SPLIT_RULE" "$UDP_SPLIT_ROUTE"; do
+		uci -q get network."$section" >/dev/null 2>&1 || continue
+		uci delete network."$section" || return 1
+		net=1
+	done
+	[ "$net" = 1 ] || return 0
+	uci commit network || return 1
+	ubus call network reload >/dev/null 2>&1 || return 1
+	log "Removed UDP via PPPoE policy routing."
+}
+
+udp_split_is_current() {
+	local pppoe lan_dev key value
+	if [ "$UDP_VIA_PPPOE" != 1 ]; then
+		[ ! -e "$UDP_SPLIT_NFT" ] && option_matches "network.$UDP_SPLIT_RULE" "" &&
+			option_matches "network.$UDP_SPLIT_ROUTE" ""
+		return
+	fi
+	pppoe="$(find_udp_split_pppoe)" && lan_dev="$(find_lan_device)" || return 1
+	[ "$(cat "$UDP_SPLIT_NFT" 2>/dev/null)" = "$(render_udp_split_nft "$lan_dev")" ] || return 1
+	while read -r key value; do
+		option_matches "$key" "$value" || return 1
+	done <<EOF
+$(udp_split_uci_state "$pppoe")
+EOF
+}
+
+# Runtime sysctl, so it is applied on both the full and unchanged Apply paths.
+# Disabling restores the kernel default only if this package set it.
+apply_tcp_liberal() {
+	local line="net.netfilter.nf_conntrack_tcp_be_liberal=1"
+	if [ "$TCP_BE_LIBERAL" != 1 ]; then
+		remove_tcp_liberal
+		return
+	fi
+	if [ "$(cat "$TCP_LIBERAL_SYSCTL" 2>/dev/null)" != "$line" ]; then
+		mkdir -p "${TCP_LIBERAL_SYSCTL%/*}" && printf '%s\n' "$line" > "$TCP_LIBERAL_SYSCTL" || {
+			log_err "Cannot write $TCP_LIBERAL_SYSCTL."
+			return 1
+		}
+	fi
+	echo 1 > "$TCP_LIBERAL_PROC" || {
+		log_err "Cannot enable nf_conntrack_tcp_be_liberal (is nf_conntrack loaded?)."
+		return 1
+	}
+}
+
+remove_tcp_liberal() {
+	[ -e "$TCP_LIBERAL_SYSCTL" ] || return 0
+	rm -f "$TCP_LIBERAL_SYSCTL" || return 1
+	echo 0 > "$TCP_LIBERAL_PROC" || return 1
+	log "Restored strict TCP conntrack tracking."
+}
+
 stop_pppoe_fallback_interfaces() {
 	local pppoe_sections="$1"
 	local section
@@ -720,6 +865,8 @@ remove_managed_wan6_state() {
 teardown_managed_ipoe() {
 	stop_managed_interfaces
 	remove_managed_config || return 1
+	remove_udp_split || return 1
+	remove_tcp_liberal || return 1
 	remove_managed_wan6_state
 }
 
@@ -793,6 +940,16 @@ validate_config() {
 		}
 	done
 
+	if [ "$UDP_VIA_PPPOE" = 1 ]; then
+		for port in $UDP_PPPOE_EXCLUDE_PORTS; do
+			jp_forward_port_valid "$port" || {
+				log_err "Invalid UDP via PPPoE excluded port '$port': use single ports 1-65535 separated by spaces, no ranges."
+				return 1
+			}
+		done
+		find_udp_split_pppoe >/dev/null || return 1
+	fi
+
 	validate_interface_roles || return 1
 	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null
 }
@@ -861,7 +1018,8 @@ apply_auto_params() {
 
 apply_firewall_config() {
 	setup_firewall "$WAN6_IFACE" "$MAPE_IFACE" || return 1
-	setup_pppoe_fallback_metrics
+	setup_pppoe_fallback_metrics || return 1
+	apply_udp_split
 }
 
 apply_dhcp_config() {
@@ -938,6 +1096,11 @@ run_start_pipeline() {
 		fail_start "MAP-E bringup or firewall reload failed."
 		return 1
 	}
+
+	apply_tcp_liberal || {
+		fail_start "TCP conntrack tuning failed."
+		return 1
+	}
 }
 
 # Compare owned UCI options, treating an absent optional value as empty.
@@ -1010,6 +1173,7 @@ EOF
 	for section in $(find_wan_pppoe_sections); do
 		option_matches "network.$section.metric" "$PPPOE_FALLBACK_METRIC" || return 1
 	done
+	udp_split_is_current || return 1
 	option_matches "dhcp.$WAN6_IFACE" dhcp && option_matches "dhcp.$WAN6_IFACE.interface" "$WAN6_IFACE" || return 1
 	if [ "$DHCPV6_RELAY" = 1 ]; then
 		option_matches "dhcp.$WAN6_IFACE.master" 1 && option_matches "dhcp.$WAN6_IFACE.ndproxy_routing" 1 || return 1
@@ -1064,6 +1228,7 @@ cmd_start() {
 			log_err "Settings unchanged, but the reserved IPv4 ports could not be applied to the running SNAT table. If Reserved IPv4 Ports cover every assigned port, free some first; otherwise use Force Reconnect / Repair."
 			return 1
 		}
+		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }
 		log "IPoE configuration already matches the running setup; no restart needed."
 		printf 'JP_IPOE_UNCHANGED=1\n'
 		return 0

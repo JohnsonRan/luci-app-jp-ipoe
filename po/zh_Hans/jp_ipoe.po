@@ -507,3 +507,27 @@ msgstr "提交 jp_ipoe 配置失败，未重新应用 IPoE。"
 
 msgid "Read-only access: adding and deleting forwards is disabled."
 msgstr "只读访问：添加和删除端口转发已禁用。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:322
+msgid "Route UDP via PPPoE"
+msgstr "通过 PPPoE 转发 UDP"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:322
+msgid "Send new LAN IPv4 UDP flows (games, voice) through the PPPoE interface in the WAN zone; TCP and excluded ports stay on MAP-E. Gives UDP full ports and lower latency when MAP-E is congested. Needs exactly one WAN PPPoE interface; changing it restarts MAP-E on Apply."
+msgstr "将局域网新建的 IPv4 UDP 连接（游戏、语音）经 WAN 区域内的 PPPoE 接口发出；TCP 和排除端口仍走 MAP-E。MAP-E 拥塞时可让 UDP 获得完整端口和更低延迟。需要 WAN 区域中恰好有一个 PPPoE 接口；修改此项会在应用时重启 MAP-E。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:326
+msgid "UDP Ports Kept on MAP-E"
+msgstr "保留在 MAP-E 的 UDP 端口"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:326
+msgid "Destination UDP ports that stay on MAP-E (single ports, space-separated). Default keeps DNS, NTP and QUIC (443) on MAP-E so web and video downloads keep IPoE bandwidth."
+msgstr "这些目标 UDP 端口仍走 MAP-E（单个端口，以空格分隔）。默认将 DNS、NTP 和 QUIC（443）留在 MAP-E，使网页和视频下载继续使用 IPoE 带宽。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
+msgid "Liberal TCP Conntrack"
+msgstr "宽松 TCP 连接跟踪"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
+msgid "Set nf_conntrack_tcp_be_liberal=1 so out-of-window TCP packets (common with flow offloading) are not marked invalid and dropped by fw4. Applied on Apply without restarting MAP-E; removed on Stop."
+msgstr "设置 nf_conntrack_tcp_be_liberal=1，避免窗口外的 TCP 包（开启流量卸载时常见）被标记为 invalid 并被 fw4 丢弃。应用时直接生效，不重启 MAP-E；停止时移除。"

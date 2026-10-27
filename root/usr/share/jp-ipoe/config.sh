@@ -19,6 +19,9 @@ jp_ipoe_config_load() {
 	config_get_bool AUTO        config auto        "0"
 	config_get_bool LEGACYMAP config legacymap "1"
 	config_get_bool DHCPV6_RELAY config dhcpv6_relay "1"
+	config_get_bool TCP_BE_LIBERAL config tcp_be_liberal "0"
+	config_get_bool UDP_VIA_PPPOE config udp_via_pppoe "0"
+	config_get UDP_PPPOE_EXCLUDE_PORTS config udp_pppoe_exclude_ports "53 123 443"
 }
 
 # Per-rule defaults; forward sections are created only by explicit user action.

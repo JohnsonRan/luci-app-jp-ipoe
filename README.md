@@ -112,6 +112,25 @@ Leave **MAP-E Interface Name** as `wan6mape` unless you need another name.
 does not open them for inbound access. Port Forwarding manages its own
 reservations, so you do not need to copy its ports into this field.
 
+### Optional tuning
+
+**Route UDP via PPPoE** (off by default) sends new LAN IPv4 UDP flows, such as
+games and voice, through your PPPoE interface while TCP stays on MAP-E. It
+helps when MAP-E is congested (often in the evening) and PPPoE is not. UDP also
+gets a whole public IPv4 address, so its source port is usually kept instead of
+rotating through the shared MAP-E ranges. **UDP Ports Kept on MAP-E** (default `53 123 443`) keeps DNS,
+NTP and QUIC on MAP-E so web and video downloads keep IPoE bandwidth. It needs
+exactly one PPPoE interface in the WAN firewall zone. If PPPoE is down, the
+flows fall back to MAP-E. Changing either option restarts MAP-E on Apply;
+already open UDP flows keep their path until they expire. Peer-to-peer apps
+that use UDP (BitTorrent uTP) also move to PPPoE.
+
+**Liberal TCP Conntrack** (off by default) sets
+`net.netfilter.nf_conntrack_tcp_be_liberal=1`. With flow offloading, conntrack
+can mark valid out-of-window TCP packets invalid, and fw4 then drops them,
+which shows up as stalled connections. It is a router-wide setting, applied
+without restarting MAP-E. Stop, or turning it off, restores the kernel default.
+
 ## Everyday use
 
 | Control | When to use it |
@@ -207,6 +226,7 @@ logread -e jp-ipoe
 | Preview cannot resolve parameters | WAN6 must already have global IPv6. If it does, your prefix may be outside the bundled lookup; obtain matching manual parameters. |
 | MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
 | LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
+| Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
 | Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
 
 Use **Force Reconnect / Repair** if the settings are correct but the connection

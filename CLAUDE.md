@@ -59,6 +59,12 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Do not force single-port preservation.
 - Recreate the table in one nft transaction.
 
+**UDP via PPPoE / liberal TCP conntrack**
+- Both are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.
+- UDP split writes network/fw4 state, so it is in the full pipeline and compared in `configuration_is_current` (`udp_split_is_current`). Require exactly one WAN-zone PPPoE section; never pick one.
+- Mark only LAN-ingress new flows with bit `0x10000000`; never touch fw4/Tailscale's `0x00ff0000` or WAN ingress.
+- `tcp_be_liberal` is runtime-only and is re-applied on the unchanged path. Reset to `0` only when the package's own sysctl file existed.
+
 **IPv4 forwarding**
 - Reserve SNAT ports before publishing DNAT.
 - Release a reservation only after withdrawal is confirmed.

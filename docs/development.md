@@ -258,6 +258,39 @@ The helper recreates `inet jpipoe_<cfg>` in one nft transaction, preserving
 existing conntrack mappings and removing obsolete pool chains. Teardown removes
 the per-interface table.
 
+### UDP via PPPoE and TCP conntrack tuning
+
+Both options are off by default and are managed state: Stop (and therefore
+uninstall and a failed start's rollback) removes them.
+
+`udp_via_pppoe` is part of the full pipeline (`apply_firewall_config`) because
+it writes network UCI and an fw4 include. `configuration_is_current` compares
+it through `udp_split_is_current`, so toggling it or changing
+`udp_pppoe_exclude_ports` takes the full path, which restarts MAP-E. Owned state:
+
+- `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`: chain `jp_ipoe_udp_pppoe` in
+  `inet fw4`, prerouting at `mangle - 1`. New IPv4 UDP flows from the `lan`
+  L3 device to non-private destinations, excluding the listed destination
+  ports, get ct mark bit `0x10000000`, copied to the packet mark. The bit is
+  outside fw4/Tailscale's `0x00ff0000`. Only `iifname` of LAN matches, so WAN
+  ingress (including DNAT forwards) and router-originated traffic are untouched.
+- `network.jp_ipoe_udp_rule` (`fwmark 0x10000000/0x10000000 lookup 4600`,
+  priority 4600) and `network.jp_ipoe_udp_route` (default route on the PPPoE
+  interface in table 4600). netifd owns the route, so it follows PPPoE
+  reconnects. When PPPoE is down the table is empty and lookup falls through to
+  `main` (MAP-E).
+
+The PPPoE interface must be the only PPPoE section in the selected WAN zone
+(`find_udp_split_pppoe`); `validate_config` refuses none or several before any
+write. Masquerade comes from the WAN zone. Bringup's `ifup` reloads netifd
+and its `fw4 reload` loads the include; removal reloads only what changed.
+
+`tcp_be_liberal` is runtime-only: `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`
+plus a live write to `/proc`. It is applied on both the full and unchanged
+Apply paths, with no service reload. Disabling resets the kernel value to `0`
+only if the package's sysctl file existed, so a value set elsewhere is left
+alone.
+
 ### IPv4 forwarding
 
 Creation checks assigned ranges, manual reservations, strict IPv4/subnet

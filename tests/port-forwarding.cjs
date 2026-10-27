@@ -1110,6 +1110,110 @@ jp_forward_refresh_snat() { echo REFRESH; }
 [ "$(jp_forward_refresh)" = REFRESH ] || fail missing-refresh
 `, setup + command);
 
+  // Owned files go to the temp dir; UCI is a file-per-option store that only
+  // allows the two owned network sections to be written.
+  const tuningSetup = setup
+    .replaceAll('/etc/nftables.d/', tmp + '/nftables.d/')
+    .replaceAll('/etc/sysctl.d/', tmp + '/sysctl.d/')
+    .replaceAll('/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal', tmp + '/be_liberal');
+  run('UDP via PPPoE: validation, rendered include, owned UCI, change detection and removal', String.raw`
+U="$TEST_TMP/uci"; mkdir -p "$U"
+uci() {
+ [ "$1" != -q ] || shift
+ case "$1" in
+  commit) echo "commit $2" >> "$U.log";;
+  get) [ -f "$U/$2" ] && cat "$U/$2";;
+  set) k="$(printf '%s' "$2" | cut -d= -f1)"; v="$(printf '%s' "$2" | cut -d= -f2-)"
+   case "$k" in network.jp_ipoe_udp_*) ;; *) fail "foreign write $k";; esac
+   printf '%s' "$v" > "$U/$k";;
+  delete) case "$2" in network.jp_ipoe_udp_rule|network.jp_ipoe_udp_route) ;; *) fail "foreign delete $2";; esac
+   rm -f "$U/$2" "$U/$2".*;;
+  *) fail "unexpected uci $*";;
+ esac
+}
+fw4() { echo "fw4 $*" >> "$U.log"; }
+ubus() { echo "ubus $*" >> "$U.log"; }
+validate_interface_roles() { :; }; resolve_ipoe_firewall_zone() { echo wan; }
+WAN_DEVICE=eth0; AUTO=1; WAN6_IFACE=wan6
+DB_network_sections='wan wan6'
+DB_network_wan_TYPE=interface; DB_network_wan_proto=pppoe
+DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
+UDP_VIA_PPPOE=1; UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
+validate_config || fail valid
+for UDP_PPPOE_EXCLUDE_PORTS in 0 65536 1-2 abc 080; do
+ validate_config 2> "$U.err" && fail "accepted '$UDP_PPPOE_EXCLUDE_PORTS'"
+ grep -q '^ERROR: Invalid UDP via PPPoE excluded port' "$U.err" || fail missing-port-error
+done
+UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
+DB_network_wan_proto=dhcp
+validate_config 2> "$U.err" && fail accepted-without-pppoe
+grep -q '^ERROR: UDP via PPPoE needs a PPPoE' "$U.err" || fail missing-pppoe-error
+UDP_VIA_PPPOE=0; validate_config || fail disabled-needs-pppoe; UDP_VIA_PPPOE=1
+DB_network_wan_proto=pppoe
+DB_network_sections='wan wan6 backup'; DB_network_backup_TYPE=interface; DB_network_backup_proto=pppoe
+DB_firewall_wan_network='wan wan6 wan6mape backup'
+validate_config 2> "$U.err" && fail accepted-ambiguous
+grep -q 'several WAN PPPoE' "$U.err" || fail missing-ambiguous-error
+apply_udp_split 2>/dev/null && fail applied-ambiguous
+[ ! -e "$UDP_SPLIT_NFT" ] && [ -z "$(ls "$U")" ] || fail wrote-before-refusal
+DB_firewall_wan_network='wan wan6 wan6mape'
+udp_split_is_current && fail current-before-apply
+apply_udp_split || fail apply
+grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new meta l4proto udp udp dport != { 53, 123, 443 } ip daddr != {' "$UDP_SPLIT_NFT" || fail rule
+grep -Fq 'ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail mark-rule
+[ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail route-iface
+[ "$(cat "$U/network.jp_ipoe_udp_rule.mark")" = 0x10000000/0x10000000 ] || fail rule-mark
+[ "$(cat "$U/network.jp_ipoe_udp_rule.lookup")" = "$(cat "$U/network.jp_ipoe_udp_route.table")" ] || fail table-mismatch
+grep -Fxq 'commit network' "$U.log" || fail missing-commit
+udp_split_is_current || fail not-current-after-apply
+UDP_PPPOE_EXCLUDE_PORTS='53 443'
+udp_split_is_current && fail ports-change-unseen
+UDP_PPPOE_EXCLUDE_PORTS=''
+apply_udp_split || fail apply-no-ports
+grep -q dport "$UDP_SPLIT_NFT" && fail empty-exclusion-rendered
+grep -Fq 'meta l4proto udp ip daddr' "$UDP_SPLIT_NFT" || fail no-port-rule
+printf x > "$U/network.jp_ipoe_udp_route.interface"
+udp_split_is_current && fail uci-drift-unseen
+apply_udp_split || fail reapply
+UDP_VIA_PPPOE=0
+udp_split_is_current && fail disable-unseen
+: > "$U.log"
+apply_udp_split || fail disable
+[ ! -e "$UDP_SPLIT_NFT" ] && [ -z "$(ls "$U")" ] || fail state-left
+grep -Fxq 'fw4 reload' "$U.log" && grep -Fxq 'ubus call network reload' "$U.log" || fail missing-reloads
+udp_split_is_current || fail disabled-not-current
+: > "$U.log"
+remove_udp_split || fail idempotent
+[ ! -s "$U.log" ] || fail needless-reload
+`, tuningSetup);
+
+  run('liberal TCP conntrack: persisted and live, restored only when owned, applied on unchanged Apply', String.raw`
+P="$TEST_TMP/be_liberal"; echo 0 > "$P"
+TCP_BE_LIBERAL=1
+apply_tcp_liberal || fail enable
+[ "$(cat "$P")" = 1 ] || fail live
+grep -Fxq 'net.netfilter.nf_conntrack_tcp_be_liberal=1' "$TCP_LIBERAL_SYSCTL" || fail persisted
+TCP_BE_LIBERAL=0
+apply_tcp_liberal || fail disable
+[ "$(cat "$P")" = 0 ] && [ ! -e "$TCP_LIBERAL_SYSCTL" ] || fail not-restored
+echo 1 > "$P"
+apply_tcp_liberal || fail foreign
+[ "$(cat "$P")" = 1 ] || fail touched-foreign-setting
+TCP_LIBERAL_PROC="$TEST_TMP/missing/proc"; TCP_BE_LIBERAL=1
+apply_tcp_liberal 2> "$TEST_TMP/liberal-err" && fail ignored-proc-failure
+grep -q '^ERROR: Cannot enable nf_conntrack_tcp_be_liberal' "$TEST_TMP/liberal-err" || fail missing-error
+TCP_LIBERAL_PROC="$P"
+uci() { [ "$*" = 'commit jp_ipoe' ] || fail "unexpected mutation $*"; }
+configuration_is_current() { :; }; refresh_snat_reservations() { :; }
+jp_ipoe_config_load() { TCP_BE_LIBERAL=1; }
+echo 0 > "$P"
+[ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail unchanged-marker
+[ "$(cat "$P")" = 1 ] || fail unchanged-path-skipped
+apply_tcp_liberal() { return 1; }
+cmd_start 2>/dev/null && fail unchanged-hid-failure
+exit 0
+`, tuningSetup);
+
   // LuCI reaches the script through rpcd file.exec (SIGKILL at its exec
   // timeout, 20s XHR timeout) and a full setup waits minutes for WAN6, so
   // start/repair must run detached with the result readable afterwards.

@@ -319,6 +319,27 @@ return view.extend({
 		o.default = o.enabled;
 		o.rmempty = false;
 
+		o = s.option(form.Flag, 'udp_via_pppoe', _('Route UDP via PPPoE'), _('Send new LAN IPv4 UDP flows (games, voice) through the PPPoE interface in the WAN zone; TCP and excluded ports stay on MAP-E. Gives UDP full ports and lower latency when MAP-E is congested. Needs exactly one WAN PPPoE interface; changing it restarts MAP-E on Apply.'));
+		o.default = o.disabled;
+		o.rmempty = false;
+
+		o = s.option(form.Value, 'udp_pppoe_exclude_ports', _('UDP Ports Kept on MAP-E'), _('Destination UDP ports that stay on MAP-E (single ports, space-separated). Default keeps DNS, NTP and QUIC (443) on MAP-E so web and video downloads keep IPoE bandwidth.'));
+		o.default = '53 123 443';
+		o.placeholder = '53 123 443';
+		o.rmempty = false;
+		o.validate = function(section_id, value) {
+			var ports = String(value || '').trim().split(/\s+/).filter(Boolean);
+			for (var i = 0; i < ports.length; i++)
+				if (!/^[1-9][0-9]{0,4}$/.test(ports[i]) || +ports[i] > 65535)
+					return _('Use single ports 1-65535 separated by spaces, no ranges.');
+			return true;
+		};
+		o.depends('udp_via_pppoe', '1');
+
+		o = s.option(form.Flag, 'tcp_be_liberal', _('Liberal TCP Conntrack'), _('Set nf_conntrack_tcp_be_liberal=1 so out-of-window TCP packets (common with flow offloading) are not marked invalid and dropped by fw4. Applied on Apply without restarting MAP-E; removed on Stop.'));
+		o.default = o.disabled;
+		o.rmempty = false;
+
 		var s2 = m.section(form.NamedSection, 'config', 'jp_ipoe', _('Actions'));
 
 		o = s2.option(form.Button, '_apply', _('Apply IPoE Configuration'));
