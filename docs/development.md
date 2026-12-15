@@ -269,6 +269,18 @@ chains. Native range SNAT can avoid occupied tuples **inside the selected
 segment**, unlike the previous forced single-port mapping. A legal source port
 must not be forced through unchanged: its translated tuple may already exist.
 
+The rotation is weighted by segment size: `numgen inc mod <total ports>` over a
+map with one slot per port. Each pool's slots sit at the evenly spaced positions
+`(2k+1)/(2*size)`, sorted, so consecutive flows still land in different pools.
+An even per-pool rotation (`mod <pool count>`) was wrong once reservations cut
+a run into fragments: forwards on 1248/1249/1251/1253 leave one-port pools 1250
+and 1252, and each got as many new flows as a 16-port pool. A second flow to a
+destination already mapped through that single port (typically the router's own
+DNS to one upstream resolver) could not get a unique tuple and was dropped at
+conntrack confirm, showing as equal `insert_failed` and `drop` counts. The map
+holds `RANGETOTAL` entries (about 1004 for OCN); building it adds well under
+0.1s on a Filogic router.
+
 This is not whole-pool fallback. A full selected segment can still lose packets
 while another segment has space. Later allocations rotate segments, but this
 does not guarantee immediate recovery, zero packet loss, or endpoint-independent

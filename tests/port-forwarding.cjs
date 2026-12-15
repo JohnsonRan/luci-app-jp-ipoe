@@ -420,7 +420,8 @@ nft() { [ "$1" = '-f' ] || fail "non-atomic $*"; cat; }
 apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' || fail apply
 `, nft);
   assert.match(batch, /add table inet jpipoe_wan6mape\ndelete table inet jpipoe_wan6mape\nadd table inet jpipoe_wan6mape/);
-  assert.match(batch, /numgen inc mod 2 vmap \{ 0 : jump pool_0, 1 : jump pool_1 \}/);
+  // One slot per port (2 + 2), interleaved.
+  assert.match(batch, /numgen inc mod 4 vmap \{ 0 : jump pool_0, 1 : jump pool_1, 2 : jump pool_0, 3 : jump pool_1 \}/);
   assert.equal((batch.match(/snat ip to 203\.0\.113\.1 : 1002-1003/g) || []).length, 3);
   assert.equal((batch.match(/snat ip to 203\.0\.113\.1 : 2000-2001/g) || []).length, 3);
   assert.doesNotMatch(batch, / : 100[01](?:,| |\n)/);
@@ -436,6 +437,28 @@ build_ranges '65534-65535 1 2' || fail bounds
 [ "$(echo $RANGES)" = '1-2 65534-65535' ] || fail "$RANGES"
 DONT_SNAT_TO='1 2'
 build_ranges '1-2' && fail empty
+exit 0
+`, nft);
+
+  // Forwards on 1248/1249/1251/1253 cut a 16-port run into 1 + 1 + 10 ports.
+  // An even rotation sent as many flows to each one-port pool as to a 16-port
+  // one; those collided and were dropped (conntrack insert_failed).
+  run('SNAT pool rotation is weighted by port count and interleaved', `
+DONT_SNAT_TO='1248 1249 1251 1253'
+build_ranges '1248-1263 2272-2287' || fail build
+[ "$(echo $RANGES)" = '1250-1250 1252-1252 1254-1263 2272-2287' ] || fail "$RANGES"
+[ "$RANGECOUNT" = 4 ] && [ "$RANGETOTAL" = 28 ] || fail "count $RANGECOUNT total $RANGETOTAL"
+echo "$RANGEMAP" | tr ',' '\\n' | awk '
+ $2 != ":" || $3 != "jump" || $1 != NR - 1 { print "bad slot " NR ": " $0; bad = 1 }
+ { n[$4]++; run = ($4 == last) ? run + 1 : 1; if (run > maxrun) maxrun = run; last = $4 }
+ END {
+  if (NR != 28 || n["pool_0"] != 1 || n["pool_1"] != 1 || n["pool_2"] != 10 || n["pool_3"] != 16) { print "weights", NR, n["pool_0"], n["pool_1"], n["pool_2"], n["pool_3"]; bad = 1 }
+  if (maxrun > 2) { print "run " maxrun; bad = 1 }
+  exit bad
+ }' || fail weighting
+DONT_SNAT_TO=''
+build_ranges '100-115 200-215 300-315' || fail even
+echo "$RANGEMAP" | tr ',' '\\n' | awk '{ run = ($4 == last) ? run + 1 : 1; if (run > 1) exit 1; last = $4 }' || fail adjacent-equal-pools
 exit 0
 `, nft);
 

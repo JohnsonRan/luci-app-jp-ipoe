@@ -56,7 +56,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Package upgrades (`PKG_UPGRADE=1`) must not tear down manually applied MAP-E when Enable at Boot is off. This exception belongs in the init stop hook, not `cmd_stop` or `cmd_boot`.
 
 **SNAT**
-- Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment.
+- Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment. Weight the rotation by port count (`mod RANGETOTAL`, one interleaved slot per port); an even per-pool rotation overloads the one-port fragments that reservations leave behind.
 - Do not force single-port preservation.
 - Recreate the table in one nft transaction.
 
