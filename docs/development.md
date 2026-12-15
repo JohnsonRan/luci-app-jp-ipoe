@@ -13,9 +13,9 @@ dependencies are `map`, `conntrack`, `ucode`, `ucode-mod-uloop`,
 firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
-checks, executes `tests/snat-collision.py` in isolated Linux network namespaces,
-and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK compile check without
-publishing release packages. Use an SDK matching the target firmware and
+checks, executes `tests/snat-collision.py` and `tests/mss-clamp.sh` in isolated
+Linux network namespaces, and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK
+compile check without publishing release packages. Use an SDK matching the target firmware and
 configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
 SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
@@ -558,6 +558,12 @@ uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py 
 The collision fixture accepts `--protocol tcp|udp|icmp|all` and
 `--helper /path/to/old/helper`. The old fixed-port helper fails the within-segment
 and pinned TIME_WAIT controls.
+
+`sh tests/mss-clamp.sh` (root, `ip`, `nft`, Python 3) renders the MSS clamp
+include from `jp-ipoe-setup`, checks that it parses inside `table inet fw4`,
+and forwards a SYN with MSS 1460 through a router whose `map-wan6mape` uplink
+has MTU 1460. The server must see 1460 before the include is loaded and 1420
+after. Pass another `jp-ipoe-setup` path as the first argument to test it.
 
 ## Validation scope
 
