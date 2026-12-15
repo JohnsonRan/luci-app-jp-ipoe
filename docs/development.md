@@ -353,6 +353,13 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 If capability checks fail (`mape-snat-ctl` missing or module not loaded),
 `validate_config` and `apply_rules` abort before changing live state.
 
+The stock handler of `map` 8 and later (openwrt/openwrt#26179) writes its own
+per-range SNAT rules to `/var/run/map-portsets/map-<cfg>.nft` and
+`chains/map-<cfg>.nft`, which fw4 includes. Such files survive until reboot
+if the stock handler ran before this one was installed, and the next fw4
+reload would add rules that ignore forwarding reservations. Setup and
+teardown remove only the files for their own map.
+
 ### UDP via PPPoE and TCP conntrack tuning
 
 Both options are off by default and are managed state: Stop (and therefore

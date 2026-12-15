@@ -344,7 +344,8 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
 
   const protocol = read('root/usr/share/jp-ipoe/map.sh')
     .replace(/^\. \/usr\/share\/jp-ipoe\/forward\.sh$/m, '')
-    .replaceAll('/tmp/map-', tmp + '/map-');
+    .replaceAll('/tmp/map-', tmp + '/map-')
+    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
   const protocolMocks = `
 json_get_vars() { local v; for v in "$@"; do case "$v" in
  maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
@@ -433,6 +434,25 @@ for STATUS in 4 0 1; do
  [ "$CLEAN" = 'teardown test' ] || fail missing-snat-cleanup
  if [ "$STATUS" = 4 ]; then [ -z "$DOWN" ] || fail missing-alias; else [ "$DOWN" = test_ ] || fail skipped-cleanup; fi
 done
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
+
+  run('MAP handler drops only its own stock portset includes on setup and teardown', protocolMocks + `
+jp_ipoe_run_helper() { :; }
+proto_send_update() { :; }
+P="$TEST_TMP/map-portsets"
+own='map-wan6mape.nft map-wan6mape.nft.tmp chains/map-wan6mape.nft chains/map-wan6mape.nft.tmp'
+stock() { mkdir -p "$P/chains"; for f in $own map-other.nft chains/map-other.nft; do : > "$P/$f"; done; }
+stock_gone() {
+ for f in $own; do [ ! -e "$P/$f" ] || fail "stale $f after $1"; done
+ [ -e "$P/map-other.nft" ] && [ -e "$P/chains/map-other.nft" ] || fail "foreign portsets removed by $1"
+}
+stock
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup
+stock_gone setup
+stock; ubus() { return 4; }
+proto_map_teardown wan6mape
+stock_gone teardown
+exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   run('CE address state parsing and DAD wait bound', `
