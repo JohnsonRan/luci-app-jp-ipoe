@@ -32,7 +32,7 @@
 #
 #DONT_SNAT_TO="2938 7088 10233"
 
-JP_IPOE_PATCH_VERSION="2026.12.15"
+JP_IPOE_PATCH_VERSION="2026.12.15.1"
 JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 # Upper bound in seconds for the CE address DAD wait. DAD lasts dad_transmits x
 # RetransTimer; NTT NGN advertises a 10s RetransTimer, so about 10-11s there.
@@ -301,7 +301,13 @@ proto_map_teardown() {
 	[ -z "$maptype" ] && maptype="map-e"
 
 	case "$maptype" in
-		"map-e"|"lw4o6") ifdown "${cfg}_" ;;
+		"map-e"|"lw4o6")
+			# An aborted setup may never have created an alias. Only skip
+			# ifdown on UBUS_STATUS_NOT_FOUND, not on a transport error.
+			local rc=0
+			ubus -S list "network.interface.${cfg}_" >/dev/null 2>&1 || rc=$?
+			[ "$rc" = 4 ] || ifdown "${cfg}_"
+			;;
 		"map-t") [ -f "/proc/net/nat46/control" ] && echo del $link > /proc/net/nat46/control ;;
 	esac
 

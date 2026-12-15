@@ -22,6 +22,7 @@ LOG_TAG="jp-ipoe"
 LOCK_DIR="/var/lock/jp-ipoe.lock.d"
 LOCK_WAIT_TIMEOUT="60"
 APPLY_LOG="/tmp/jp-ipoe-apply.log"
+NETIFD_STATE="/var/run/jp-ipoe-netifd"
 PPPOE_FALLBACK_METRIC="200"
 MAPE_MTU="1460"
 JP_IPOE_INFO_HELPER="/usr/libexec/jp-ipoe-info"
@@ -60,6 +61,7 @@ FIREWALL_ZONE_MATCH=""
 NETWORK_DEVICE_MATCH=""
 JP_IPOE_STOPPED_PPPOE=""
 JP_IPOE_CREATED_MAPE=""
+JP_IPOE_BOOT_WAN6=""
 
 firewall_zone_find_by_name_cb() {
 	local section="$1"
@@ -258,6 +260,11 @@ get_ipv6_prefix() {
 		return 1
 	fi
 
+	address_prefix64 "$ip6"
+}
+
+address_prefix64() {
+	local ip6="$1" p64
 	p64=$(printf '%s\n' "$ip6" | awk '
 		{
 			sub(/\/.*/, "", $0)
@@ -387,11 +394,27 @@ ensure_wan6_ip6prefix() {
 		return 0
 	fi
 
+	install_wan6_prefix "$wan6_iface" "$ip6prefix"
+}
+
+install_wan6_prefix() {
+	local wan6_iface="$1" ip6prefix="$2"
 	log "Setting $wan6_iface ip6prefix to $ip6prefix for MAP-E startup"
 	uci set network."$wan6_iface".ip6prefix="$ip6prefix" || return 1
 	uci commit network || return 1
 	ifup "$wan6_iface" 2>/dev/null || return 1
 	wait_for_ipv6 "$wan6_iface" "$WAN6_RECOVERY_WAIT_TIMEOUT" >/dev/null || return 1
+}
+
+# Relay needs the uplink /64 for MAP and LAN, not a second assignment
+# back to WAN6. Retire the old managed 64, leaving custom lengths alone.
+configure_wan6_assignment() {
+	if [ "$DHCPV6_RELAY" = 1 ]; then
+		[ "$(uci -q get network."$1".ip6assign)" = 64 ] || return 0
+		uci delete network."$1".ip6assign
+	else
+		uci set network."$1".ip6assign=64
+	fi
 }
 
 # Configure WAN6 interface via UCI
@@ -418,7 +441,7 @@ setup_wan6() {
 		uci set network."$iface".proto=dhcpv6 &&
 		uci set network."$iface".reqaddress=try &&
 		uci set network."$iface".reqprefix=auto &&
-		uci set network."$iface".ip6assign='64' &&
+		configure_wan6_assignment "$iface" &&
 		ensure_wan6_duid_ll "$iface" "$device" &&
 		jp_ipoe_uci_set_or_delete_option network "$iface" ip6prefix "" &&
 		uci commit network
@@ -454,6 +477,11 @@ setup_mape() {
 		JP_IPOE_CREATED_MAPE="$mape_iface"
 	fi
 
+	# When the boot service owns bringup, do not race netifd's automatic
+	# start on reload. Explicit ifup still works with auto=0.
+	local auto_start=""
+	[ "$JP_IPOE_ENABLED" != 1 ] || auto_start=0
+	jp_ipoe_uci_set_or_delete_option network "$mape_iface" auto "$auto_start" || return 1
 	uci set network."$mape_iface".proto=map || return 1
 	uci set network."$mape_iface".maptype=map-e || return 1
 	uci set network."$mape_iface".peeraddr="$br_addr" || return 1
@@ -709,7 +737,11 @@ restart_wan6_interface() {
 
 	log "Restarting $wan6_iface before JP IPoE startup."
 	ifdown "$wan6_iface" 2>/dev/null || true
-	wait_for_interface_down "$wan6_iface" || true
+	if ! wait_for_interface_down "$wan6_iface" && [ "$JP_IPOE_BOOT_WAN6" = "$wan6_iface" ]; then
+		# An old address might still be visible. Do not take the boot shortcut.
+		remove_managed_wan6_state || return 1
+		JP_IPOE_BOOT_WAN6=""
+	fi
 	ifup "$wan6_iface" 2>/dev/null
 }
 
@@ -866,10 +898,12 @@ remove_managed_wan6_state() {
 }
 
 teardown_managed_ipoe() {
+	rm -f "$NETIFD_STATE" || return 1
 	stop_managed_interfaces
 	remove_managed_config || return 1
 	remove_udp_split || return 1
 	remove_tcp_liberal || return 1
+	[ "$1" != keep-prefix ] || return 0
 	remove_managed_wan6_state
 }
 
@@ -957,12 +991,60 @@ validate_config() {
 	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null
 }
 
-apply_network_config() {
-	local wan6_dev
+# A retained UCI prefix can itself produce routes and prefix assignments.
+# Verify it against the restarted DHCPv6 interface's own address, not those
+# routes, an assigned LAN address, or the MAP CE alias.
+boot_address_prefix() {
+	local dev addr
+	network_flush_cache
+	network_is_up "$WAN6_IFACE" || return 1
+	network_get_device dev "$WAN6_IFACE" && [ "$dev" = "$WAN_DEVICE" ] || return 1
+	addr="$(ubus call "network.interface.$WAN6_IFACE" status 2>/dev/null |
+		jsonfilter -e '@["ipv6-address"][*].address' 2>/dev/null)" || return 1
+	case "$addr" in
+		*[!0-9a-fA-F:]*) return 1 ;;
+		[23]???:*) ;;
+		*) return 1 ;;
+	esac
+	address_prefix64 "$addr"
+}
+
+boot_prefix_matches() {
+	local live="$1" installed saved
+	network_flush_cache
+	network_get_prefix6 installed "$WAN6_IFACE" || return 1
+	saved="$(uci -q get network."$WAN6_IFACE".ip6prefix)" || return 1
+	case "$saved" in *[!0-9a-fA-F:/]*) return 1 ;; esac
+	[ "${installed##*/}" = 64 ] && [ "${saved##*/}" = 64 ] &&
+		[ "$(address_prefix64 "$installed")" = "$live" ] &&
+		[ "$(address_prefix64 "$saved")" = "$live" ]
+}
+
+prepare_wan6() {
+	local wan6_dev live
+
+	if [ -n "$JP_IPOE_BOOT_WAN6" ] && [ "$JP_IPOE_BOOT_WAN6" = "$WAN6_IFACE" ] && wan6_profile_matches; then
+		log "Using the boot restart of $WAN6_IFACE; waiting for a fresh IPv6 address."
+		if wait_for_ipv6 "$WAN6_IFACE" "$WAN6_INITIAL_WAIT_TIMEOUT" >/dev/null &&
+		   live="$(boot_address_prefix)"; then
+			if boot_prefix_matches "$live"; then
+				log "Verified the running $WAN6_IFACE prefix; no further WAN6 restart needed."
+				return 0
+			fi
+			# Replace a changed prefix in one operation. Never feed the old
+			# route back into get_ipv6_prefix or publish a stale MAP rule.
+			install_wan6_prefix "$WAN6_IFACE" "$live" || return 1
+			if [ "$(boot_address_prefix)" != "$live" ] || ! boot_prefix_matches "$live"; then
+				log_err "WAN6 prefix could not be verified after reload."
+				return 1
+			fi
+			return 0
+		fi
+		log "No unambiguous WAN6 address; rebuilding without the saved prefix."
+	fi
 
 	ensure_wan_device_ipv6 "$WAN_DEVICE" || return 1
 	setup_wan6 "$WAN_DEVICE" "$WAN6_IFACE" || return 1
-
 	ifup "$WAN6_IFACE" 2>/dev/null || return 1
 
 	wait_for_ipv6 "$WAN6_IFACE" "$WAN6_INITIAL_WAIT_TIMEOUT" >/dev/null || {
@@ -973,8 +1055,11 @@ apply_network_config() {
 	network_get_device wan6_dev "$WAN6_IFACE" || wan6_dev="$(uci -q get network."$WAN6_IFACE".device 2>/dev/null)"
 	[ -z "$wan6_dev" ] && wan6_dev="$WAN_DEVICE"
 
-	ensure_wan6_ip6prefix "$WAN6_IFACE" "$wan6_dev" || return 1
+	ensure_wan6_ip6prefix "$WAN6_IFACE" "$wan6_dev"
+}
 
+apply_network_config() {
+	prepare_wan6 || return 1
 	if [ "$AUTO" = "1" ]; then
 		apply_auto_params || return 1
 	fi
@@ -988,7 +1073,11 @@ apply_network_config() {
 fetch_auto_params() {
 	local out
 
-	out="$(sh "$JP_IPOE_INFO_HELPER" resolve "$WAN6_IFACE" 2>/dev/null)" || out=""
+	if [ -n "$1" ]; then
+		out="$(sh "$JP_IPOE_INFO_HELPER" resolve_addr "$1" 2>/dev/null)" || out=""
+	else
+		out="$(sh "$JP_IPOE_INFO_HELPER" resolve "$WAN6_IFACE" 2>/dev/null)" || out=""
+	fi
 	if [ -z "$out" ]; then
 		log_err "Could not resolve MAP-E parameters. The WAN6 prefix may not be an OCN Virtual Connect / v6plus line, or WAN6 has no global IPv6 yet."
 		return 1
@@ -1004,7 +1093,7 @@ apply_auto_params() {
 	local out
 
 	log "Auto mode: resolving MAP-E parameters from WAN6 IPv6 prefix..."
-	out="$(fetch_auto_params)" || return 1
+	out="$(fetch_auto_params "$1")" || return 1
 
 	eval "$out"
 	IPADDR="$JP_AUTO_IPADDR"
@@ -1114,10 +1203,31 @@ option_matches() {
 	[ "$actual" = "$2" ]
 }
 
+wan6_profile_matches() {
+	local mac duid section assignment
+	option_matches "network.$WAN6_IFACE" interface &&
+		option_matches "network.$WAN6_IFACE.device" "$WAN_DEVICE" &&
+		option_matches "network.$WAN6_IFACE.proto" dhcpv6 &&
+		option_matches "network.$WAN6_IFACE.reqaddress" try &&
+		option_matches "network.$WAN6_IFACE.reqprefix" auto || return 1
+	assignment="$(uci -q get network."$WAN6_IFACE".ip6assign)"
+	if [ "$DHCPV6_RELAY" = 1 ]; then
+		[ "$assignment" != 64 ] || [ "$1" = boot ] || return 1
+	else
+		[ "$assignment" = 64 ] || return 1
+	fi
+	mac="$(get_device_mac "$WAN_DEVICE")" || return 1
+	duid="$(uci -q get network."$WAN6_IFACE".clientid)"
+	[ -n "$duid" ] || duid="$(uci -q get network.globals.dhcp_default_duid)"
+	[ "$(normalize_hex_id "$duid")" = "00030001$mac" ] || return 1
+	section="$(find_network_device_section "$WAN_DEVICE")"
+	[ -z "$section" ] || option_matches "network.$section.ipv6" 1
+}
+
 # Deliberately owned state only: runtime drift (SNAT table contents, routes,
 # forwarding data) is what Repair is for.
 configuration_is_current() (
-	local package changes section key value wan6_dev ipv6 prefix mac duid
+	local package changes section key value wan6_dev ipv6 prefix auto_start=""
 	local wan_zone networks peer legacy="" rule saved fresh suffix
 	# A probe that falls back to the full pipeline is not an error.
 	log() { :; }; log_err() { :; }
@@ -1132,12 +1242,8 @@ configuration_is_current() (
 	network_get_device wan6_dev "$WAN6_IFACE" && [ "$wan6_dev" = "$WAN_DEVICE" ] || return 1
 	network_get_subnet6 ipv6 "$WAN6_IFACE" && [ -n "$ipv6" ] || return 1
 	prefix="$(get_ipv6_prefix "$WAN6_IFACE" "$wan6_dev")" || return 1
-	mac="$(get_device_mac "$WAN_DEVICE")" || return 1
-	duid="$(uci -q get network."$WAN6_IFACE".clientid)"
-	[ -n "$duid" ] || duid="$(uci -q get network.globals.dhcp_default_duid)"
-	[ "$(normalize_hex_id "$duid")" = "00030001$mac" ] || return 1
-	section="$(find_network_device_section "$WAN_DEVICE")"
-	[ -z "$section" ] || option_matches "network.$section.ipv6" 1 || return 1
+	wan6_profile_matches || return 1
+	[ "$JP_IPOE_ENABLED" != 1 ] || auto_start=0
 	[ "$AUTO" != 1 ] || apply_auto_params || return 1
 	peer="$BR_ADDR"
 	[ -n "$peer" ] || return 1
@@ -1145,14 +1251,9 @@ configuration_is_current() (
 	while read -r key value; do
 		option_matches "$key" "$value" || return 1
 	done <<EOF
-network.$WAN6_IFACE interface
-network.$WAN6_IFACE.device $WAN_DEVICE
-network.$WAN6_IFACE.proto dhcpv6
-network.$WAN6_IFACE.reqaddress try
-network.$WAN6_IFACE.reqprefix auto
-network.$WAN6_IFACE.ip6assign 64
 network.$WAN6_IFACE.ip6prefix $prefix
 network.$MAPE_IFACE interface
+network.$MAPE_IFACE.auto $auto_start
 network.$MAPE_IFACE.proto map
 network.$MAPE_IFACE.maptype map-e
 network.$MAPE_IFACE.peeraddr $peer
@@ -1220,6 +1321,138 @@ refresh_snat_reservations() {
 	sh /usr/libexec/jp-ipoe-forward refresh_snat
 }
 
+# The boot service owns MAP autostart (auto=0). Remember only which netifd
+# instance we handled, never a configuration fingerprint or a saved prefix.
+netifd_instance() {
+	local pid
+	pid="$(pidof netifd)" || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	awk '$2 == "(netifd)" && NF >= 22 { print $1 ":" $22; ok=1 }
+	     END { if (!ok) exit 1 }' "/proc/$pid/stat" 2>/dev/null
+}
+
+record_netifd() {
+	local instance="$1"
+	if [ "$JP_IPOE_ENABLED" != 1 ]; then
+		rm -f "$NETIFD_STATE"
+		return
+	fi
+	if [ -z "$instance" ]; then
+		instance="$(netifd_instance)" || {
+			log_err "Cannot identify netifd; automatic MAP-E recovery is unavailable."
+			return 1
+		}
+	fi
+	printf '%s %s %s\n' "$WAN6_IFACE" "$MAPE_IFACE" "$instance" > "$NETIFD_STATE.$$" &&
+		mv -f "$NETIFD_STATE.$$" "$NETIFD_STATE" && return 0
+	rm -f "$NETIFD_STATE.$$"
+	log_err "Cannot record netifd for automatic MAP-E recovery."
+	return 1
+}
+
+# Stage the new WAN6 /64 and the complete MAP rule together. An error in
+# any setter must not leave partial changes for a later LuCI commit.
+commit_auto_prefix() (
+	local stage
+	stage="$(mktemp -d /tmp/jp-ipoe-prefix.XXXXXX)" || return 1
+	trap 'rm -rf "$stage"' EXIT
+	uci() { command uci -t "$stage" "$@"; }
+	uci set "network.$WAN6_IFACE.ip6prefix=$1" || return 1
+	setup_mape "$MAPE_IFACE" "$WAN6_IFACE" "$BR_ADDR" "$LEGACYMAP"
+)
+
+# A reload can briefly expose the previous address or no address at all.
+# Only publish once the new address and the installed prefix agree.
+wait_for_auto_prefix() {
+	local elapsed=0
+	while [ "$elapsed" -lt "$WAN6_RECOVERY_WAIT_TIMEOUT" ]; do
+		if [ "$(boot_address_prefix)" = "$1" ] && boot_prefix_matches "$1"; then
+			return 0
+		fi
+		sleep "$WAN6_IPV6_POLL_INTERVAL"
+		elapsed=$((elapsed + WAN6_IPV6_POLL_INTERVAL))
+	done
+	log_err "Could not verify the new WAN6 prefix after network reload."
+	return 1
+}
+
+# Resolve against the exact address from the event, not a possibly stale
+# delegated prefix. Do not tear down a working tunnel on an unknown prefix.
+refresh_auto_prefix() {
+	local live="$1" instance="$2"
+	option_matches "network.$MAPE_IFACE.rule" "" && option_matches "network.$MAPE_IFACE.psid" "" || return 1
+	apply_auto_params "$live" || return 1
+	[ -n "$BR_ADDR" ] || { log_err "No BR available for the new WAN6 prefix."; return 1; }
+	[ "$(boot_address_prefix)" = "$live" ] && [ "$(netifd_instance)" = "$instance" ] || return 1
+	commit_auto_prefix "$live" || { log_err "Cannot save updated WAN6 and MAP-E parameters."; return 1; }
+	# After a network restart the MAP is already idle. Only stop a tunnel
+	# that was active (or waiting for the dependency) in this instance.
+	if [ "$instance" = "$3" ]; then
+		ubus call "network.interface.$MAPE_IFACE" down >/dev/null || return 1
+		wait_for_interface_down "$MAPE_IFACE" || return 1
+	fi
+	ubus call network reload >/dev/null || return 1
+	wait_for_auto_prefix "$live"
+}
+
+# A new netifd needs explicit up. In the same process only Auto may
+# reconfigure a running (or dependency-suspended) tunnel on a new /64.
+cmd_resume_mape() {
+	local wan6 mape previous current live status state package changes saved
+	[ -f "$NETIFD_STATE" ] || return 0
+	read -r wan6 mape previous < "$NETIFD_STATE" || return 0
+	[ "$wan6" = "$1" ] && [ -n "$previous" ] || return 0
+	current="$(netifd_instance)" || return 0
+	jp_ipoe_config_load
+	[ "$current" != "$previous" ] || [ "$AUTO" = 1 ] || return 0
+	[ "$JP_IPOE_ENABLED" = 1 ] && [ "$WAN6_IFACE" = "$wan6" ] && [ "$MAPE_IFACE" = "$mape" ] || return 0
+	for package in jp_ipoe network firewall dhcp; do
+		changes="$(uci changes "$package")" && [ -z "$changes" ] || return 0
+	done
+	validate_config && wan6_profile_matches && option_matches "network.$mape.auto" 0 || return 0
+	status="$(ubus call "network.interface.$mape" status 2>/dev/null)" || return 0
+	state="$(printf '%s\n' "$status" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)" || return 0
+	if [ "$current" = "$previous" ]; then
+		# An explicit ifdown clears autostart. Do not override it.
+		[ "$state" = "$(printf 'map\ntrue\nfalse\ntrue')" ] ||
+			[ "$state" = "$(printf 'map\nfalse\nfalse\ntrue')" ] || return 0
+	else
+		[ "$state" = "$(printf 'map\nfalse\nfalse\nfalse')" ] || return 0
+	fi
+	[ -z "$(printf '%s\n' "$status" | jsonfilter -e '@.errors[0]' 2>/dev/null)" ] || return 0
+	live="$(boot_address_prefix)" || return 0
+	if boot_prefix_matches "$live"; then
+		[ "$current" != "$previous" ] || return 0
+	else
+		if [ "$AUTO" != 1 ]; then
+			log_err "WAN6 prefix changed or unavailable in manual mode; review JP IPoE parameters."
+			return 1
+		fi
+		# Missing runtime state during a renewal is not a prefix change.
+		saved="$(uci -q get "network.$wan6.ip6prefix")" || return 0
+		case "$saved" in *[!0-9a-fA-F:/]*) return 0 ;; esac
+		[ "${saved##*/}" = 64 ] || return 0
+		saved="$(address_prefix64 "$saved")" || return 0
+		[ "$saved" != "$live" ] || return 0
+		log "WAN6 prefix changed; refreshing automatic MAP-E parameters."
+		refresh_auto_prefix "$live" "$current" "$previous" || {
+			log_err "Automatic MAP-E prefix refresh failed; not publishing an unverified rule."
+			return 1
+		}
+	fi
+
+	# Consume the event before up: duplicate notifications and failed DAD
+	# must not cause a retry loop. The normal fw4 ifup hook handles firewall.
+	[ "$(netifd_instance)" = "$current" ] || return 0
+	record_netifd "$current" || return 1
+	log "Restoring $mape after WAN6 recovery."
+	ubus call "network.interface.$mape" up >/dev/null || {
+		log_err "Could not start $mape after network restart."
+		return 1
+	}
+	wait_for_mape_up "$mape"
+}
+
 # Main start command; repair bypasses only the read-only shortcut.
 cmd_start() {
 	JP_IPOE_CREATED_MAPE=""
@@ -1232,6 +1465,7 @@ cmd_start() {
 			return 1
 		}
 		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }
+		record_netifd || true
 		log "IPoE configuration already matches the running setup; no restart needed."
 		printf 'JP_IPOE_UNCHANGED=1\n'
 		return 0
@@ -1242,6 +1476,7 @@ cmd_start() {
 
 	run_start_pipeline || return 1
 	uci commit jp_ipoe || { log_err "Failed to save JP IPoE settings."; return 1; }
+	record_netifd || true
 	log "JP IPoE setup complete!"
 }
 
@@ -1258,7 +1493,16 @@ cmd_stop() {
 	done
 	validate_interface_roles || return 1
 	log "Stopping JP IPoE interfaces..."
-	teardown_managed_ipoe || return 1
+	# Only a matching relay setup can retain a candidate during boot. Do
+	# not advertise a potentially stale prefix through LAN server mode.
+	local keep=""
+	if [ "$1" = boot ] && [ "$DHCPV6_RELAY" = 1 ] &&
+	   option_matches dhcp.lan.ra relay && option_matches dhcp.lan.dhcpv6 relay &&
+	   wan6_profile_matches boot; then
+		keep="keep-prefix"
+		JP_IPOE_BOOT_WAN6="$WAN6_IFACE"
+	fi
+	teardown_managed_ipoe "$keep" || return 1
 	log "Done."
 }
 
@@ -1335,10 +1579,21 @@ cmd_repair() {
 }
 
 cmd_boot() {
+	local JP_IPOE_BOOT_WAN6=""
+	cmd_stop boot || return 1
+	boot_restart_and_start && return 0
+	# An early failure may precede the normal start rollback.
+	[ -z "$JP_IPOE_BOOT_WAN6" ] || remove_managed_wan6_state || log_err "Failed to clear retained WAN6 prefix."
+	return 1
+}
+
+boot_restart_and_start() {
 	local pppoe_sections
-
-	cmd_stop || return 1
-
+	# Migrate the old relay assignment before the mandatory restart, not
+	# with an extra ifup immediately afterwards.
+	if [ -n "$JP_IPOE_BOOT_WAN6" ] && option_matches "network.$WAN6_IFACE.ip6assign" 64; then
+		configure_wan6_assignment "$WAN6_IFACE" && uci commit network || return 1
+	fi
 	pppoe_sections="$(find_wan_pppoe_sections)" || return 1
 	if [ -n "$pppoe_sections" ]; then
 		stop_pppoe_fallback_interfaces "$pppoe_sections" || return 1
@@ -1349,6 +1604,8 @@ cmd_boot() {
 	# A missing WAN6 is created by the normal startup pipeline below.
 	if uci -q get network."$WAN6_IFACE" >/dev/null 2>&1; then
 		restart_wan6_interface "$WAN6_IFACE" || return 1
+	else
+		JP_IPOE_BOOT_WAN6=""
 	fi
 
 	cmd_start force
@@ -1450,6 +1707,7 @@ case "$1" in
 	stop)    run_locked cmd_stop ;;
 	uninstall) run_locked cmd_uninstall ;;
 	boot)    run_locked cmd_boot ;;
+	resume_mape) run_locked cmd_resume_mape "$2" ;;
 	status)  cmd_status ;;
 	resolve) cmd_resolve ;;
 	forward_list) sh /usr/libexec/jp-ipoe-forward list ;;

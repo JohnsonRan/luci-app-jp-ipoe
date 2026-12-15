@@ -206,8 +206,46 @@ multi-LAN support, or serialize external UCI edits.
 `repair` deliberately uses managed stop/start and bypasses the shortcut.
 When boot startup is enabled, `boot` first stops managed IPoE and WAN PPPoE
 interfaces, restarts WAN6 if it exists, then forces the full pipeline (which
-creates WAN6 if missing). Ordinary full setup
-can also stop PPPoE and retry WAN6 if initial IPv6 acquisition fails. After a
+creates WAN6 if missing). The boot service sets the managed MAP interface's
+`auto=0` when Enable at Boot is on: netifd may reload the saved definition
+before the service starts or during setup, but only explicit `ifup` should
+start the tunnel. With the option off, setup restores the default autostart.
+The first boot after upgrading can still encounter the old definition.
+
+After successful setup, `/var/run/jp-ipoe-netifd` holds only the interface
+names and netifd PID/start ticks for this boot. This event guard is not a
+configuration cache. Stop and rollback disarm it before interface teardown.
+The `95-jp-ipoe` iface hotplug hook dispatches a detached `resume_mape` on
+WAN6 ifup/address/prefix updates. Under the normal mutation lock, check
+ownership, pending UCI edits, MAP status and the direct WAN6 address. For an
+unchanged /64 only a replacement netifd may receive a targeted MAP `up`.
+An ordinary renewal must not override a manual stop or retry failed DAD.
+
+When Auto Parameters is also on, a different direct /64 can trigger recovery
+both after a network restart and for an active or dependency-suspended MAP.
+Resolve that exact /64 via `resolve_addr` before disrupting the old tunnel.
+Stage the WAN6 prefix and MAP settings together in a private UCI save directory,
+commit network once, stop only an active managed MAP, and reload netifd.
+Verify the new address and installed /64 before requesting MAP `up`. Neither
+the boot pipeline nor an explicit WAN6 `ifup` is used. fw4 handles MAP ifup.
+Unsupported, ambiguous or manual prefixes are not rewritten. A reload failure
+after commit leaves the new settings on disk; check the log and use Repair
+if required.
+
+Only on boot, with matching DHCPv6 device, request options, DUID and LAN relay
+configuration, the stop phase may retain a candidate WAN6 prefix. It still
+removes MAP and restarts WAN6. An unconfirmed shutdown disables reuse. After
+restart, compare the single global address in netifd's `ipv6-address` (not
+an assignment or kernel route) with both the installed and configured /64.
+A match skips another `ifup`; a change needs one prefix update and restart,
+then verification before MAP setup. Ambiguous or missing addresses take the
+normal clean setup path. Stop, Repair and server mode do not retain a prefix.
+In relay mode retire the old WAN6 `ip6assign=64` so the uplink does not compete
+with LAN for a single /64. Leave other custom lengths alone. Server mode keeps
+its previous assignment policy.
+
+Ordinary full setup can also stop PPPoE and retry WAN6 if initial IPv6
+acquisition fails. After a
 locked operation returns, `run_locked()` attempts to restore its stopped PPPoE
 interfaces while still holding the lock, on both success and failure. INT, TERM
 and HUP terminate the operation and use the same cleanup path; repeated signals

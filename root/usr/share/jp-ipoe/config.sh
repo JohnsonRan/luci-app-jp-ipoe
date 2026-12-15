@@ -4,6 +4,7 @@
 
 jp_ipoe_config_load() {
 	config_load jp_ipoe
+	config_get_bool JP_IPOE_ENABLED config enabled "0"
 	config_get WAN_DEVICE  config wan_device  "eth0"
 	config_get WAN6_IFACE  config wan6_iface  "wan6"
 	config_get MAPE_IFACE  config mape_iface  "wan6mape"

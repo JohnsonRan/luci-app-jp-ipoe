@@ -1,0 +1,12 @@
+#!/bin/sh
+# No marker on cold boot or after Stop. Do not block netifd's hotplug
+# queue while the MAP protocol handler waits for DAD.
+case "$ACTION" in
+	ifup) ;;
+	ifupdate) [ "$IFUPDATE_ADDRESSES" = 1 ] || [ "$IFUPDATE_PREFIXES" = 1 ] || return 0 ;;
+	*) return 0 ;;
+esac
+[ -f /var/run/jp-ipoe-netifd ] || return 0
+read -r jp_wan6 jp_map jp_instance < /var/run/jp-ipoe-netifd || return 0
+[ "$INTERFACE" = "$jp_wan6" ] && [ -n "$jp_map" ] && [ -n "$jp_instance" ] || return 0
+/usr/sbin/jp-ipoe-setup resume_mape "$INTERFACE" </dev/null >/dev/null 2>&1 &

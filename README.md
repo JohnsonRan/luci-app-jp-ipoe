@@ -140,6 +140,16 @@ without restarting MAP-E. Stop, or turning it off, restores the kernel default.
 | **Stop IPoE Interfaces** | Stop the managed IPoE setup. This is not a restoration of your previous network configuration. |
 | **Status** | Inspect addresses, tunnel state, assigned ports and PPPoE fallback priority. |
 
+With **Enable at Boot** on, the plugin starts MAP-E explicitly after WAN6
+is ready and restores it after a separate network service restart. With
+**Auto Parameters** also on, a supported change of the WAN6 /64 triggers
+automatic MAP-E recalculation and verification without another Apply, even
+during normal operation. The tunnel may briefly reconnect and the public
+IPv4 address and assigned ports can change. Manual parameters are never
+rewritten by this recovery. If the new prefix is unsupported or cannot be
+verified, check the system log. A renewal does not restart a manually
+stopped tunnel.
+
 To prevent boot-time setup, disable **Enable at Boot**, apply that setting,
 then stop IPoE. Stopping or uninstalling does not restore all previous settings;
 keep your configuration backup.

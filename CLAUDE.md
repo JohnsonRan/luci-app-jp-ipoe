@@ -45,7 +45,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Every valid configuration (auto or complete manual MAP/BR parameters) manages `wan6.ip6prefix`, regardless of LAN relay mode. Derive it from current WAN6 state, never a saved prefix.
 
 **PPPoE fallback**
-- `boot` stops managed IPoE and WAN PPPoE, restarts WAN6, then forces full setup. This sequence is explicitly required by the user; do not simplify away stop or WAN6 restart. Keep this separate from normal `start`.
+- `boot` stops managed IPoE and WAN PPPoE, restarts WAN6, then forces full setup. This sequence is explicitly required by the user; do not simplify away stop or WAN6 restart. Keep this separate from normal `start`. Only a matching relay boot may reuse its mandatory WAN6 restart; require a fresh direct address and matching live/configured /64. When Enable at Boot is on, the managed MAP has `auto=0` and the service starts it explicitly. Locked WAN6 hotplug recovery may request a targeted MAP up after netifd restart. Only Auto may restage a changed /64 and MAP parameters together, after resolving the direct address. Never run the boot/start pipeline from hotplug.
 - `run_locked` restores stopped PPPoE while still holding the lock, on success, failure and INT/TERM/HUP. A failed restore makes the operation fail.
 
 **Patched `map.sh`**

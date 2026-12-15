@@ -416,6 +416,19 @@ proto_map_setup wan6mape wan6mape && fail accepted-duplicate-no-ports
 exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
+  run('MAP teardown skips only a confirmed missing CE alias', `
+json_get_vars() { maptype=map-e; }
+ubus() { [ "$*" = '-S list network.interface.test_' ] || return 1; return "$STATUS"; }
+ifdown() { DOWN="$1"; }
+jp_ipoe_run_helper() { CLEAN="$*"; }
+for STATUS in 4 0 1; do
+ DOWN=; CLEAN=
+ proto_map_teardown test
+ [ "$CLEAN" = 'teardown test' ] || fail missing-snat-cleanup
+ if [ "$STATUS" = 4 ]; then [ -z "$DOWN" ] || fail missing-alias; else [ "$DOWN" = test_ ] || fail skipped-cleanup; fi
+done
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
+
   run('CE address state parsing and DAD wait bound', `
 ip() { [ "$*" = '-6 addr show to 2001:db8::1/128' ] || return 1; [ -z "$IP_OUT" ] || printf '%s\\n' "$IP_OUT"; }
 head='2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP'
@@ -705,7 +718,184 @@ for failed in delete commit snat; do
 done
 `, command);
 
-  const setup = stripSources(read('root/usr/sbin/jp-ipoe-setup')).split('# Entry point')[0];
+  const setup = stripSources(read('root/usr/sbin/jp-ipoe-setup')).split('# Entry point')[0]
+    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd');
+  const hotplug = read('root/etc/hotplug.d/iface/95-jp-ipoe')
+    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd')
+    .replace('/usr/sbin/jp-ipoe-setup', 'setup_mock');
+  run('WAN6 hotplug: cold boot, unrelated interfaces and non-address updates stay idle', `
+setup_mock() { echo "$*" >> "$TEST_TMP/hotplug-log"; }
+event() {
+ ACTION="$1"; INTERFACE="$2"; IFUPDATE_ADDRESSES="$3"; IFUPDATE_PREFIXES="$4"
+ ${hotplug}
+}
+: > "$TEST_TMP/hotplug-log"
+rm -f "$NETIFD_STATE"
+event ifup access6
+echo 'access6 ip4map 123:34' > "$NETIFD_STATE"
+event ifup lan
+event ifdown access6
+event ifupdate access6 0
+wait
+[ ! -s "$TEST_TMP/hotplug-log" ] || fail unexpected-event
+event ifup access6; wait
+event ifupdate access6 1; wait
+event ifupdate access6 0 1; wait
+[ "$(grep -cx 'resume_mape access6' "$TEST_TMP/hotplug-log")" = 3 ] || fail missing-event
+rm -f "$NETIFD_STATE"
+`, setup);
+
+  run('network restart: restore only a verified, idle MAP on a new netifd instance, once', `
+INSTANCE=123:34; UP=0; WAIT=0; ENABLED=1; PROFILE=1; OWNED=1; AUTO_START=0; AUTO=0
+IDLE="$(printf 'map\\nfalse\\nfalse\\nfalse')"; STATE="$IDLE"
+netifd_instance() { echo "$INSTANCE"; }
+jp_ipoe_config_load() { JP_IPOE_ENABLED="$ENABLED"; WAN6_IFACE=access6; MAPE_IFACE=ip4map; }
+validate_config() { [ "$OWNED" = 1 ]; }
+wan6_profile_matches() { [ "$PROFILE" = 1 ]; }
+uci() {
+ case "$*" in
+  'changes '*) echo "$CHANGES";;
+  '-q get network.ip4map.auto') echo "$AUTO_START";;
+  *) fail "unexpected UCI: $*";;
+ esac
+}
+ubus() {
+ case "$*" in
+  'call network.interface.ip4map status') echo status;;
+  'call network.interface.ip4map up') UP=$((UP + 1)); [ "$REFUSE" != 1 ];;
+  *) fail "unexpected ubus: $*";;
+ esac
+}
+jsonfilter() {
+ read -r data; [ "$data" = status ] || return 1
+ case "$2" in
+  '@.proto') echo "$STATE";;
+  '@.errors[0]') echo "$ERROR";;
+  *) fail unexpected-jsonfilter;;
+ esac
+}
+boot_address_prefix() { echo 2001:db8:1:0::/64; }
+boot_prefix_matches() { [ "$1" = 2001:db8:1:0::/64 ] && [ "$STALE" != 1 ]; }
+wait_for_mape_up() { WAIT=$((WAIT + 1)); [ "$1" = ip4map ] && [ "$DAD_FAILED" != 1 ]; }
+ifup() { fail must-not-cycle-interfaces; }
+ifdown() { fail must-not-cycle-interfaces; }
+jp_ipoe_config_load
+cmd_resume_mape access6 || fail cold-boot
+record_netifd || fail record
+cmd_resume_mape access6 || fail same-instance
+INSTANCE=123:56
+cmd_resume_mape lan
+ENABLED=0; cmd_resume_mape access6; ENABLED=1
+PROFILE=0; cmd_resume_mape access6; PROFILE=1
+OWNED=0; cmd_resume_mape access6; OWNED=1
+AUTO_START=1; cmd_resume_mape access6; AUTO_START=0
+CHANGES=pending; cmd_resume_mape access6; CHANGES=
+ERROR=CE_DAD_FAILED; cmd_resume_mape access6; ERROR=
+for STATE in '' "$(printf 'map\\ntrue\\nfalse\\nfalse')" "$(printf 'map\\nfalse\\ntrue\\nfalse')" "$(printf 'map\\nfalse\\nfalse\\ntrue')"; do cmd_resume_mape access6; done
+STATE="$IDLE"
+STALE=1; cmd_resume_mape access6 && fail stale-prefix; STALE=0
+[ "$UP/$WAIT" = 0/0 ] || fail early-recovery
+cmd_resume_mape access6 || fail recovery
+cmd_resume_mape access6 || fail duplicate
+[ "$UP/$WAIT" = 1/1 ] || fail duplicate-or-missing
+INSTANCE=124:89; DAD_FAILED=1
+cmd_resume_mape access6 && fail ignored-dad
+cmd_resume_mape access6 || fail retry
+[ "$UP/$WAIT" = 2/2 ] || fail retry-loop
+INSTANCE=125:96; REFUSE=1
+cmd_resume_mape access6 && fail ignored-ubus
+[ "$UP/$WAIT" = 3/2 ] || fail waited-after-refusal
+stop_managed_interfaces() { [ ! -f "$NETIFD_STATE" ] || fail armed-on-stop; }
+remove_managed_config() { :; }; remove_udp_split() { :; }
+remove_tcp_liberal() { :; }; remove_managed_wan6_state() { :; }
+teardown_managed_ipoe || fail stop
+INSTANCE=126:99; cmd_resume_mape access6
+[ "$UP" = 3 ] || fail resurrected-after-stop
+exit 0
+`, setup);
+
+
+  fs.writeFileSync(tmp + '/auto-info', stripSources(read('root/usr/libexec/jp-ipoe-info')));
+  run('Auto renumber: resolve live /64, commit WAN6 + MAP once and verify before up', `
+JP_IPOE_INFO_HELPER="$TEST_TMP/auto-info"
+export JP_IPOE_RULES=root/usr/share/jp-ipoe/mape-rules
+NETIFD_STATE="$TEST_TMP/renumber"
+WAN6_RECOVERY_WAIT_TIMEOUT=2
+INSTANCE=123:12
+LIVE=240b:10:30:0::/64; SAVED=240b:10:20:0::/64
+UP_STATE="$(printf 'map\\ntrue\\nfalse\\ntrue')"
+IDLE="$(printf 'map\\nfalse\\nfalse\\nfalse')"
+STATE="$UP_STATE"; MODE=1; ORDER=''
+netifd_instance() { echo "$INSTANCE"; }
+jp_ipoe_config_load() { JP_IPOE_ENABLED=1; WAN6_IFACE=access6; MAPE_IFACE=ip4map; AUTO="$MODE"; }
+validate_config() { :; }; wan6_profile_matches() { :; }
+uci() {
+ case "$*" in
+  'changes '*) echo "$PENDING";;
+  '-q get network.ip4map.auto') echo 0;;
+  '-q get network.access6.ip6prefix') echo "$SAVED";;
+  '-q get network.ip4map.rule'|'-q get network.ip4map.psid') return 1;;
+  *) fail "unscoped change: $*";;
+ esac
+}
+stage_uci() {
+ local stage_dir="$1"; shift
+ [ -d "$stage_dir" ] || fail missing-stage
+ case "$*" in
+  '-q get network.ip4map') echo interface;;
+  '-q get '*) return 1;;
+  'set network.ip4map.mtu='*) [ "$BREAK_WRITE" != 1 ] || return 1; echo "$*" >> "$stage_dir/changes";;
+  'set network.ip4map.'*|'set network.access6.ip6prefix='*) echo "$*" >> "$stage_dir/changes";;
+  'commit network') cp "$stage_dir/changes" "$TEST_TMP/committed"; echo commit >> "$TEST_TMP/commits";;
+  *) fail "foreign write: $*";;
+ esac
+}
+boot_address_prefix() { echo "$LIVE"; }
+boot_prefix_matches() { [ "$1" = "$SAVED" ] && [ "$NOT_READY" != 1 ]; }
+ubus() {
+ case "$*" in
+  'call network.interface.ip4map status') echo status;;
+  'call network.interface.ip4map down') ORDER="$ORDER down";;
+  'call network reload') ORDER="$ORDER reload"; SAVED="$LIVE";;
+  'call network.interface.ip4map up') ORDER="$ORDER up"; STATE="$UP_STATE";;
+  *) fail "unexpected ubus: $*";;
+ esac
+}
+jsonfilter() { read -r data; [ "$2" = '@.proto' ] && echo "$STATE"; }
+wait_for_interface_down() { [ "$1" = ip4map ] || fail wrong-interface; ORDER="$ORDER wait-down"; }
+wait_for_mape_up() { [ "$1" = ip4map ] || fail wrong-interface; ORDER="$ORDER wait-up"; }
+ifup() { fail no-ifup; }; ifdown() { fail no-ifdown; }; sleep() { :; }
+jp_ipoe_config_load; record_netifd || fail record
+# Ordinary updates, pending edits and intentional down must not mutate network.
+MODE=0; cmd_resume_mape access6; MODE=1
+PENDING=dirty; cmd_resume_mape access6; PENDING=''
+STATE="$IDLE"; cmd_resume_mape access6; STATE="$UP_STATE"
+LIVE=2001:db8:10:0::/64
+cmd_resume_mape access6 && fail unsupported-prefix
+LIVE=240b:10:30:0::/64
+BREAK_WRITE=1; cmd_resume_mape access6 && fail ignored-stage-failure
+BREAK_WRITE=0
+[ -z "$ORDER" ] && [ ! -e "$TEST_TMP/commits" ] || fail changed-before-validation
+cmd_resume_mape access6 || fail live-change
+[ "$ORDER" = ' down wait-down reload up wait-up' ] || fail "wrong order: $ORDER"
+for kv in access6.ip6prefix="$LIVE" ip4map.ipaddr=106.72.0.0 ip4map.ip6prefix=240b:10:: ip4map.peeraddr=2404:9200:225:100::64 ip4map.psidlen=8 ip4map.auto=0; do
+ grep -Fxq "set network.$kv" "$TEST_TMP/committed" || fail "missing $kv"
+done
+ORDER=''
+cmd_resume_mape access6 || fail duplicate
+[ -z "$ORDER" ] && [ "$(grep -c commit "$TEST_TMP/commits")" = 1 ] || fail repeated-commit
+# A network restart with a new OCN prefix must also recover without Apply.
+INSTANCE=124:13; STATE="$IDLE"; LIVE=2400:4050:0:1::/64
+cmd_resume_mape access6 || fail restarted-change
+[ "$ORDER" = ' reload up wait-up' ] || fail "restart: $ORDER"
+grep -Fxq 'set network.ip4map.ipaddr=153.240.0.0' "$TEST_TMP/committed" || fail old-ipv4
+grep -Fxq 'set network.ip4map.peeraddr=2001:380:a120::9' "$TEST_TMP/committed" || fail old-br
+LIVE=2400:4050:0:2::/64; ORDER=''; NOT_READY=1
+cmd_resume_mape access6 && fail unverified-prefix
+[ "$ORDER" = ' down wait-down reload' ] || fail unverified-up
+exit 0
+`, setup.replace('command uci -t "$stage"', 'stage_uci "$stage"'));
+
   const uciFaults = `
 uci() {
  if [ "$1 $2" = '-q get' ]; then printf '%s\\n' present; return 0; fi
@@ -887,6 +1077,12 @@ for FAIL_KEY in network.ip4map.proto network.ip4map.maptype network.ip4map.tunli
  run_start_pipeline || fail retry
  [ "$DB_network_ip4map_tunlink" = access6 ] || fail incomplete-retry
 done
+JP_IPOE_ENABLED=1
+setup_mape ip4map access6 2001:db8::1 1 || fail boot-enabled
+[ "$DB_network_ip4map_auto" = 0 ] || fail autostart-race
+JP_IPOE_ENABLED=0
+setup_mape ip4map access6 2001:db8::1 1 || fail boot-disabled
+[ -z "$DB_network_ip4map_auto" ] || fail autostart-not-restored
 `, setup);
 
   run('cleanup failures are reported and do not continue deleting managed state', `
@@ -960,6 +1156,7 @@ uci() {
  [ "$op" != commit ] || { [ "$key" = network ]; return; }
  value="\${key#*=}"; key="\${key%%=*}"
  case "$key" in network."$WAN6_IFACE"|network."$WAN6_IFACE".*) ;;
+  dhcp.lan.ra|dhcp.lan.dhcpv6) [ "$op" = get ] || fail unexpected-dhcp-write; echo relay; return 0;;
   *) [ "$op" = get ] && return 1; fail "foreign write $op $key";; esac
  name="DB_$(printf '%s' "$key" | tr . _)"
  [ "$key" != "network.$WAN6_IFACE" ] || name="\${name}_TYPE"
@@ -972,6 +1169,90 @@ uci() {
  esac
 }
 `;
+  run('boot: unconfirmed WAN6 shutdown disables prefix reuse, but still restarts', `
+WAN6_IFACE=access6; JP_IPOE_BOOT_WAN6=access6
+DB_network_access6_ip6prefix=2001:db8:10::/64
+ifdown() { :; }
+wait_for_interface_down() { return 1; }
+ifup() { UP="$1"; }
+restart_wan6_interface access6 || fail restart
+[ "$UP" = access6 ] && [ -z "$JP_IPOE_BOOT_WAN6$DB_network_access6_ip6prefix" ] || fail unconfirmed-reuse
+`, setup + customZones + wan6Uci);
+
+  run('boot: reuse only the restarted relay uplink with a verified live /64', `
+DB_jp_ipoe_config_enabled=1
+DB_jp_ipoe_config_dhcpv6_relay=1
+DB_network_access6_device=eth0
+DB_network_access6_reqaddress=try
+DB_network_access6_reqprefix=auto
+DB_network_access6_clientid=00030001001122334455
+DB_network_access6_ip6assign=64
+DB_network_access6_ip6prefix=2001:db8:10:0::/64
+LIVE=2001:db8:10::42
+INSTALLED=2001:db8:10::/64
+find_network_device_section() { return 1; }
+find_wan_pppoe_sections() { echo wan; }
+stop_pppoe_fallback_interfaces() { ORDER="$ORDER pppoe"; }
+restart_wan6_interface() { ORDER="$ORDER restart"; [ "$FAIL_RESTART" != 1 ]; }
+stop_managed_interfaces() { ORDER="$ORDER stop"; }
+remove_managed_config() { :; }
+remove_udp_split() { :; }
+remove_tcp_liberal() { :; }
+network_get_device() { export "$1=eth0"; }
+network_get_prefix6() { export "$1=$INSTALLED"; }
+ubus() { [ "$*" = "call network.interface.access6 status" ] || fail wrong-interface; echo status; }
+jsonfilter() { read -r data; [ "$data" = status ] && [ "$2" = '@["ipv6-address"][*].address' ] || return 1; printf '%s\\n' "$LIVE"; }
+wait_for_ipv6() { ORDER="$ORDER wait"; [ "$TIMEOUT" != 1 ]; }
+recover_wan6_after_pppoe_conflict() { ORDER="$ORDER recovery"; return 1; }
+ifup() { ORDER="$ORDER ifup"; [ "$STALE" = 1 ] || INSTALLED="$DB_network_access6_ip6prefix"; }
+get_ipv6_prefix() { echo 2001:db8:20:0::/64; }
+cmd_start() { [ "$1" = force ] || fail not-forced; prepare_wan6; }
+ORDER=''
+cmd_boot || fail same-prefix
+[ "$ORDER" = ' stop pppoe restart wait' ] || fail "extra restart:$ORDER"
+[ -z "$DB_network_access6_ip6assign$JP_IPOE_BOOT_WAN6" ] || fail leaked-boot-state
+[ "$DB_network_access6_ip6prefix" = 2001:db8:10:0::/64 ] || fail lost-prefix
+DB_network_access6_ip6prefix='2001:db8:10::/64 2001:db8:11::/64'
+boot_prefix_matches 2001:db8:10:0::/64 && fail multiple-saved-prefixes
+DB_network_access6_ip6prefix=2001:db8:10::/64
+boot_prefix_matches 2001:db8:10:0::/64 || fail compressed-prefix
+
+# A stale prefix assignment alone must never satisfy the direct-address check.
+for bad in '' fe80::1 fd00::1 "$(printf '2001:db8:10::1\\n2001:db8:20::1')"; do
+ LIVE="$bad"; boot_address_prefix && fail unsafe-address
+done
+LIVE=2001:db8:10::42; INSTALLED=2001:db8:10::/56
+boot_prefix_matches 2001:db8:10:0::/64 && fail wrong-mask
+INSTALLED=2001:db8:10::/64; LIVE=2001:db8:20::1
+ORDER=''
+cmd_boot || fail changed-prefix
+[ "$DB_network_access6_ip6prefix" = 2001:db8:20:0::/64 ] || fail stale-prefix
+[ "$ORDER" = ' stop pppoe restart wait ifup wait' ] || fail "missing rebuild:$ORDER"
+STALE=1; LIVE=2001:db8:30::1
+cmd_boot && fail unverified-changed-prefix
+[ -z "$DB_network_access6_ip6prefix" ] || fail stale-after-reload
+STALE=0
+
+DB_network_access6_clientid=wrong; ORDER=''
+cmd_boot || fail changed-duid
+[ "$DB_network_access6_clientid" = 00030001001122334455 ] || fail stale-duid
+[ "$ORDER" = ' stop pppoe restart ifup wait ifup wait' ] || fail "wrong recovery:$ORDER"
+FAIL_RESTART=1
+cmd_boot && fail ignored-restart-failure
+[ -z "$DB_network_access6_ip6prefix" ] || fail retained-prefix-on-failure
+FAIL_RESTART=0; TIMEOUT=1; ORDER=''
+cmd_boot && fail ignored-timeout
+case "$ORDER" in *' recovery') ;; *) fail "lost recovery:$ORDER";; esac
+TIMEOUT=0
+DB_jp_ipoe_config_dhcpv6_relay=0; ORDER=''
+cmd_boot || fail pd-boot
+[ "$DB_network_access6_ip6assign" = 64 ] || fail pd-assignment
+[ "$ORDER" = ' stop pppoe restart ifup wait ifup wait' ] || fail "pd-shortcut:$ORDER"
+cmd_stop || fail regular-stop
+[ -z "$DB_network_access6_ip6prefix" ] || fail retained-prefix-on-stop
+exit 0
+`, setup + customZones + wan6Uci);
+
   run('WAN6 creation: default/custom names, selected device, DUID and existing interface reuse', `
 for WAN6_IFACE in wan6 access6; do
  export "DB_network_\${WAN6_IFACE}_TYPE="
@@ -1542,7 +1823,7 @@ jp_forward6_installed jp_ipoe6_saved; [ "$?" = 2 ] || fail unknown
   for (const p of ['root/usr/share/jp-ipoe/forward.sh', 'root/usr/share/jp-ipoe/config.sh',
     'root/usr/libexec/jp-ipoe-forward', 'root/usr/libexec/jp-ipoe-map-nft', 'root/usr/libexec/jp-ipoe-info',
     'root/usr/share/jp-ipoe/map.sh', 'root/usr/sbin/jp-ipoe-setup', 'root/etc/init.d/jp_ipoe',
-    'root/usr/libexec/jp-ipoe-install-map']) {
+    'root/etc/hotplug.d/iface/95-jp-ipoe', 'root/usr/libexec/jp-ipoe-install-map']) {
     const r = cp.spawnSync('sh', ['-n', p], { cwd: root, encoding: 'utf8' });
     assert.equal(r.status, 0, p + '\n' + r.stderr);
   }
