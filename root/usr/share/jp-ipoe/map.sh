@@ -32,8 +32,11 @@
 #
 #DONT_SNAT_TO="2938 7088 10233"
 
-JP_IPOE_PATCH_VERSION="2026.09.05"
+JP_IPOE_PATCH_VERSION="2026.12.15"
 JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
+# Upper bound in seconds for the CE address DAD wait. DAD lasts dad_transmits x
+# RetransTimer; NTT NGN advertises a 10s RetransTimer, so about 10-11s there.
+JP_IPOE_CE_DAD_WAIT="15"
 
 
 [ -n "$INCLUDE_ONLY" ] || {
@@ -48,6 +51,55 @@ JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 jp_ipoe_run_helper() {
 	[ -f "$JP_IPOE_MAP_HELPER" ] || return 1
 	sh "$JP_IPOE_MAP_HELPER" "$@"
+}
+
+# netifd puts the CE address on the PD interface through the "<cfg>_" alias.
+# The subshell keeps json_init from wiping the pending proto update message.
+jp_ipoe_add_ce_alias() {
+	ubus call network add_dynamic "$(
+		json_init
+		json_add_string name "$1_"
+		json_add_string ifname "@$2"
+		json_add_string proto "static"
+		json_add_array ip6addr
+		json_add_string "" "$3"
+		json_close_array
+		json_close_object
+		json_dump
+	)"
+}
+
+# Prints ready, tentative (DAD running), dadfailed or missing.
+jp_ipoe_ce_address_state() {
+	local out
+	out="$(ip -6 addr show to "$1/128" 2>/dev/null)"
+	case "$out" in
+		*dadfailed*) echo dadfailed ;;
+		*tentative*) echo tentative ;;
+		*inet6*) echo ready ;;
+		*) echo missing ;;
+	esac
+}
+
+# While the local address is tentative, the kernel drops every tunnel packet
+# and logs "map-<cfg> xmit: Local address not yet configured!". Publishing
+# the tunnel and its IPv4 default route after DAD leaves LAN traffic on the
+# other routes meanwhile. On timeout or DAD failure, publish anyway as the
+# stock handler does.
+jp_ipoe_wait_ce_address() {
+	local addr="$1" waited=0 state
+	while :; do
+		state="$(jp_ipoe_ce_address_state "$addr")"
+		case "$state" in
+			ready) return 0 ;;
+			dadfailed) break ;;
+		esac
+		[ "$waited" -lt "$JP_IPOE_CE_DAD_WAIT" ] || break
+		sleep 1
+		waited=$((waited + 1))
+	done
+	echo "CE address $addr is $state after ${waited}s; publishing MAP-E anyway"
+	return 1
 }
 
 proto_map_setup() {
@@ -212,19 +264,15 @@ proto_map_setup() {
 	json_close_array
 	proto_close_data
 
-	proto_send_update "$cfg"
-
+	# Stock adds the CE alias after proto_send_update, so the default route
+	# points into a tunnel whose local address is still in DAD. No failure
+	# return follows this point, so the alias cannot outlive a failed setup.
 	if [ "$maptype" = "lw4o6" -o "$maptype" = "map-e" ]; then
-		json_init
-		json_add_string name "${cfg}_"
-		json_add_string ifname "@$(eval "echo \$RULE_${k}_PD6IFACE")"
-		json_add_string proto "static"
-		json_add_array ip6addr
-		json_add_string "" "$(eval "echo \$RULE_${k}_IPV6ADDR")"
-		json_close_array
-		json_close_object
-		ubus call network add_dynamic "$(json_dump)"
+		jp_ipoe_add_ce_alias "$cfg" "$(eval "echo \$RULE_${k}_PD6IFACE")" "$(eval "echo \$RULE_${k}_IPV6ADDR")"
+		jp_ipoe_wait_ce_address "$(eval "echo \$RULE_${k}_IPV6ADDR")"
 	fi
+
+	proto_send_update "$cfg"
 }
 
 proto_map_teardown() {

@@ -166,7 +166,7 @@ The full pipeline validates configuration and the installed MAP handler,
 configures WAN6 and its DUID, waits for IPv6, resolves automatic parameters if
 enabled, creates MAP-E, updates the WAN zone and LAN IPv6 mode, then brings up
 the tunnel. `ifup` only queues the bringup, so `bringup_mape` waits up to
-`MAPE_UP_WAIT_TIMEOUT` (20s) for the interface to report up; a netifd handler
+`MAPE_UP_WAIT_TIMEOUT` (30s) for the interface to report up; a netifd handler
 error (`errors[0].code`, such as `INVALID_MAP_RULE`, `NO_MATCHING_PD` or
 `INVALID_PORTSETS`) or the timeout fails the start with an `ERROR:` line and
 takes the same managed rollback as any other bringup failure. MAP-E MTU is
@@ -234,6 +234,26 @@ matched rule as `JP_AUTO_*` shell assignments; `mapcalc` still computes the
 host IPv4 address, PSID and ports. Unsupported prefixes fail lookup, rather
 than silently selecting another provider. Manual-mode numeric defaults
 `20/38/18/6/6` are OCN-oriented, not a universal rule.
+
+### CE address and DAD
+
+The kernel's ip6 tunnel transmits only once its local (CE) address is
+configured and past DAD; until then it drops each packet and logs
+`map-<cfg> xmit: Local address not yet configured!` (rate-limited). DAD lasts
+`dad_transmits` x RetransTimer, and NTT NGN router advertisements carry a 10s
+RetransTimer (`/proc/sys/net/ipv6/neigh/<wan>/retrans_time_ms` reads `10000`),
+so DAD there takes about 10-11s.
+
+The stock handler publishes the tunnel and its IPv4 default route first and only
+then adds the `<cfg>_` alias that carries the CE address, so LAN IPv4 traffic was
+blackholed for that whole window. The patched handler adds the alias just
+before `proto_send_update` (after every failure return, so a failed setup never
+leaves it behind), polls `ip -6 addr show to <CE>/128` until the address is
+neither missing nor `tentative`, and then publishes. The wait is bounded by
+`JP_IPOE_CE_DAD_WAIT` (15s); on timeout or `dadfailed` it publishes anyway, as
+stock does. `MAPE_UP_WAIT_TIMEOUT` leaves room for this wait. The alias JSON is
+built in a subshell because `json_init` would otherwise wipe the pending
+`proto_init_update` message.
 
 ### SNAT allocation
 

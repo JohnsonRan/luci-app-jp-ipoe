@@ -349,9 +349,15 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
 json_get_vars() { local v; for v in "$@"; do case "$v" in
  maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
 mapcalc() { echo 'RULE_BMR=1 RULE_COUNT=1 RULE_1_IPV4ADDR=203.0.113.1 RULE_1_IPV6ADDR=2001:db8::1 RULE_1_BR=2001:db8::2 RULE_1_PD6IFACE=wan6 RULE_1_PORTSETS="1000-1005"'; }
-for fn in proto_add_host_dependency proto_init_update proto_add_ipv4_address proto_add_tunnel proto_close_tunnel proto_add_ipv4_route proto_add_data proto_close_data proto_block_restart ubus; do eval "$fn() { :; }"; done
+for fn in proto_add_host_dependency proto_init_update proto_add_ipv4_address proto_add_tunnel proto_close_tunnel proto_add_ipv4_route proto_add_data proto_close_data proto_block_restart; do eval "$fn() { :; }"; done
 proto_notify_error() { echo "ERROR=$2"; }
 proto_send_update() { echo PUBLISHED; }
+ubus() { [ "$1 $2 $3" = 'call network add_dynamic' ] || fail "unexpected ubus $*"; echo "ALIAS" $4; }
+ip() { case "$*" in
+ '-6 addr show to 2001:db8::1/128') echo '    inet6 2001:db8::1/128 scope global';;
+ '-4 route get '*) printf '%s dev br-lan src 192.168.1.1\\n' "$4";;
+ *) fail "unexpected ip $*";; esac; }
+sleep() { echo SLEPT; }
 jp_forward_busy() { JP_FORWARD_BUSY=''; }
 nft() { cat > "$TEST_TMP/protocol-nft"; echo SNAT_COMMIT; }
 jp_ipoe_run_helper() { shift; apply_rules "$@"; }
@@ -366,6 +372,48 @@ proto_map_setup wan6mape wan6mape
   assert.match(integration, /ERROR=INVALID_PORTSETS/);
   assert.equal((integration.match(/PUBLISHED/g) || []).length, 1);
   assert.match(fs.readFileSync(tmp + '/protocol-nft', 'utf8'), /snat ip to 203\.0\.113\.1 : 1002-1005/);
+  // The CE alias goes out (its JSON built inside the ubus argument, not on the
+  // caller's jshn buffer) before the tunnel is published, and never on a
+  // failed setup. A ready address means no DAD wait.
+  const alias = 'ALIAS name=wan6mape_ ifname=@wan6 proto=static =2001:db8::1 end';
+  assert.equal(integration.split(alias).length - 1, 1, integration);
+  assert(integration.indexOf(alias) < integration.indexOf('PUBLISHED'));
+  assert.doesNotMatch(integration, /SLEPT/);
+
+  run('CE address state parsing and DAD wait bound', `
+ip() { [ "$*" = '-6 addr show to 2001:db8::1/128' ] || return 1; [ -z "$IP_OUT" ] || printf '%s\\n' "$IP_OUT"; }
+head='2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP'
+IP_OUT=''
+[ "$(jp_ipoe_ce_address_state 2001:db8::1)" = missing ] || fail missing
+IP_OUT="$head
+    inet6 2001:db8::1/128 scope global tentative
+       valid_lft forever preferred_lft forever"
+[ "$(jp_ipoe_ce_address_state 2001:db8::1)" = tentative ] || fail tentative
+IP_OUT="$head
+    inet6 2001:db8::1/128 scope global dadfailed tentative"
+[ "$(jp_ipoe_ce_address_state 2001:db8::1)" = dadfailed ] || fail dadfailed
+IP_OUT="$head
+    inet6 2001:db8::1/128 scope global
+       valid_lft forever preferred_lft forever"
+[ "$(jp_ipoe_ce_address_state 2001:db8::1)" = ready ] || fail ready
+
+sleep() { SLEEPS=$((SLEEPS + 1)); }
+jp_ipoe_ce_address_state() { case "$SLEEPS" in 0) echo missing;; 1|2) echo tentative;; *) echo ready;; esac; }
+SLEEPS=0
+jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" || fail not-ready
+[ "$SLEEPS" = 3 ] && [ ! -s "$TEST_TMP/ce-wait" ] || fail "ready after $SLEEPS sleeps"
+jp_ipoe_ce_address_state() { echo dadfailed; }
+SLEEPS=0
+jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" && fail dadfailed-ready
+[ "$SLEEPS" = 0 ] || fail "waited on dadfailed $SLEEPS"
+grep -q 'is dadfailed after 0s; publishing MAP-E anyway' "$TEST_TMP/ce-wait" || fail dadfailed-message
+jp_ipoe_ce_address_state() { echo tentative; }
+JP_IPOE_CE_DAD_WAIT=3; SLEEPS=0
+jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" && fail timeout-ready
+[ "$SLEEPS" = 3 ] || fail "timeout after $SLEEPS sleeps"
+grep -q 'is tentative after 3s; publishing MAP-E anyway' "$TEST_TMP/ce-wait" || fail timeout-message
+exit 0
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   const batch = run('SNAT excludes manual and managed ports, keeps all other ranges, atomic replace', `
 nft() { [ "$1" = '-f' ] || fail "non-atomic $*"; cat; }
