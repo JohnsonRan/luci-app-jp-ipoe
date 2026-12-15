@@ -16,7 +16,10 @@ access to devices on your LAN.
 
 - OpenWrt 25.12+ or SNAPSHOT (`apk`, **Linux 6.12 or newer**, fw4/nftables, ucode and LuCI).
 - A compatible shared-IPv4 MAP-E service. Automatic parameter lookup includes
-  **OCN Virtual Connect** and **v6プラス (JPNE)** rule data.
+  **OCN Virtual Connect** (every published rule, including the newer `/39`
+  and `/40` blocks) and **v6プラス (JPNE)** rule data. The bundled table also
+  carries **IPv6オプション (BIGLOBE)** rules, which have not been tested on a
+  live line.
 
 Check the IPv4-over-IPv6 service used by your ISP, not just its retail brand.
 Other MAP-E services require matching manual parameters and are not covered by
@@ -70,6 +73,8 @@ access from a LAN device. An `up` interface alone does not prove connectivity.
 If automatic lookup does not cover your line, disable **Auto Parameters** and
 enter the BR address and complete MAP-E parameters supplied by your provider,
 ISP router, or the [MAP-E calculator](http://ipv4.web.fc2.com/map-e.html).
+That calculator reports some newer OCN prefixes as unsupported
+(`未対応のプレフィックス`); **Auto Parameters** covers them.
 The preset numeric values are OCN-oriented, not universal defaults.
 
 In manual mode the **BR Address**, **IPv4 Prefix (ipaddr)** and **IPv6 Prefix**
@@ -238,5 +243,7 @@ For architecture, command reference, SDK builds and tests, see the
 [CLAUDE.md](CLAUDE.md).
 
 Thanks to [fakemanhk/openwrt-jp-ipoe](https://github.com/fakemanhk/openwrt-jp-ipoe)
-for the original setup tutorial. Parameter lookup data follows the
-[MAP-E calculator](http://ipv4.web.fc2.com/map-e.html).
+for the original setup tutorial. v6plus and IPv6 Option lookup data follows the
+[MAP-E calculator](http://ipv4.web.fc2.com/map-e.html); OCN Virtual Connect
+rules come from the list published in
+[imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).

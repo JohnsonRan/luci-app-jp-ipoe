@@ -28,6 +28,9 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Manual mode (`auto=0`) requires `br_addr`, `ipaddr` and `ip6prefix`: mapcalc skips a rule without prefixes, so `validate_config` and the form (`rmempty=false`) both refuse before any write.
 - A new option goes in `root/etc/config/jp_ipoe`, `config.sh` and `config.js`. If setup writes something from it, also compare it in `configuration_is_current`. If it is only consumed at runtime (like `dont_snat_to` by the SNAT helper), validate it in `validate_config` and make sure the unchanged path re-applies it (`refresh_snat_reservations`), or Apply silently does nothing.
 
+**MAP rule data**
+- `mape-rules` is one aligned BMR per line (`<v6>/<len> <v4>/<len> <ea> <psid> <offset> <br>`); the longest prefix wins and no rule may contain another (the regression test enforces both). Callers eval `resolve` output, so keep the per-field validation in its awk.
+
 **Start / stop**
 - `start` first runs `configuration_is_current`, which compares owned UCI state, interface/odhcpd liveness, the running MAP rule against a fresh `mapcalc`, and whether the SNAT table exists. A match only commits `jp_ipoe`, rebuilds the live SNAT table from the current reservations (`jp-ipoe-forward refresh_snat`, one nft transaction, failure fails the Apply) and prints `JP_IPOE_UNCHANGED=1`, with no service reloads or network/firewall/DHCP writes. Runtime drift is what `repair` (forced stop+start) is for. `boot` also bypasses the shortcut. No persisted success fingerprint.
 - LuCI never runs `start`/`repair` in the foreground: rpcd `file.exec` SIGKILLs at its exec timeout (30s stock) and LuCI's XHR gives up at 20s, while a full setup waits minutes for WAN6. LuCI calls `apply`/`apply_repair` (detached, log in `/tmp/jp-ipoe-apply.log`) and polls read-only `apply_status` until a `JP_IPOE_APPLY_RC=<n>` line appears.

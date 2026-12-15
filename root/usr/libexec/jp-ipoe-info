@@ -139,14 +139,13 @@ jp_ipoe_info_status() {
 
 JP_IPOE_RULES="${JP_IPOE_RULES:-/usr/share/jp-ipoe/mape-rules}"
 
-# Resolve Japan MAP-E (OCN Virtual Connect / JPNE v6plus) rule parameters
-# from a WAN6 IPv6 prefix alone, replicating the lookup logic of
-# ipv4.web.fc2.com/map-e.html. Prints shell-eval JP_AUTO_* assignments.
-# Returns 1 when the prefix is not covered by any rule table.
+# Resolve Japan MAP-E (OCN Virtual Connect, v6plus, IPv6 Option) rule
+# parameters from a WAN6 IPv6 address or prefix alone. Prints shell-eval
+# JP_AUTO_* assignments. Returns 1 when no rule covers the prefix.
 jp_ipoe_resolve_params() {
 	local addr="${1%%/*}"
-	local h0 h1 h2 key38 key31 p31 rec table o1 o2 o3
-	local ip6prefix ip6plen psidlen offset ealen ip4plen ipaddr br
+	local h0 h1 h2 rec
+	local ip6prefix ip6plen ipaddr ip4plen ealen psidlen offset br
 
 	[ -n "$addr" ] || return 1
 	case "$addr" in
@@ -158,53 +157,52 @@ jp_ipoe_resolve_params() {
 	h2="${addr%%:*}"
 	h0=$((0x${h0:-0})); h1=$((0x${h1:-0})); h2=$((0x${h2:-0}))
 
-	key38=$(printf '%x%06x' "$h0" "$(( h1 * 256 + ((h2 & 0xfc00) >> 8) ))")
-	key31=$(printf '%x%04x' "$h0" "$(( h1 & 0xfffe ))")
-	p31=$(( h0 * 65536 + (h1 & 0xfffe) ))
-
-	# Single pass over the ~690-line rule file, checking all three tables at
-	# once; table priority 38 > 31 > 38_20 matches the fc2 lookup order.
-	rec=$(awk -v k38="$key38" -v k31="$key31" '
-		$1 == "38" && $2 == k38 && !r38 { r38 = $0 }
-		$1 == "31" && $2 == k31 && !r31 { r31 = $0 }
-		$1 == "38_20" && $2 == k38 && !r3820 { r3820 = $0 }
-		END {
-			if (r38) print r38
-			else if (r31) print r31
-			else if (r3820) print r3820
-		}' "$JP_IPOE_RULES" 2>/dev/null)
+	# Longest-prefix match over /16../48 rules, comparing the first three
+	# hextets numerically (POSIX awk has neither hex parsing nor bit ops, and
+	# BusyBox awk built without FEATURE_AWK_LIBM rejects "^").
+	# Fields are validated here because the caller evals the output.
+	rec=$(awk -v a0="$h0" -v a1="$h1" -v a2="$h2" '
+		function hex(s,    i, c, v) {
+			if (s !~ /^[0-9a-f]+$/ || length(s) > 4) return -1
+			v = 0
+			for (i = 1; i <= length(s); i++) {
+				c = index("0123456789abcdef", substr(s, i, 1))
+				v = v * 16 + c - 1
+			}
+			return v
+		}
+		# Clears the low n bits of a hextet value.
+		function mask(v, n,    m) {
+			m = 1
+			while (n-- > 0) m *= 2
+			return v - v % m
+		}
+		$1 !~ /^[0-9a-f:]+::\/[0-9]+$/ || NF != 6 { next }
+		{
+			split($1, p, "/"); len = p[2] + 0
+			if (len < 16 || len > 48 || len <= best) next
+			pre = p[1]; sub(/::$/, "", pre)
+			n = split(pre, g, ":")
+			if (n < 1 || n > 3) next
+			r0 = hex(g[1]); r1 = (n >= 2) ? hex(g[2]) : 0; r2 = (n >= 3) ? hex(g[3]) : 0
+			if (r0 < 0 || r1 < 0 || r2 < 0 || a0 != r0) next
+			if (len >= 32) { if (a1 != r1) next }
+			else if (mask(a1, 32 - len) != r1) next
+			if (len > 32 && mask(a2, 48 - len) != r2) next
+			if ($2 !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/) next
+			if ($3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/) next
+			if ($6 !~ /^[0-9a-f:]+$/) next
+			best = len
+			split($2, q, "/")
+			rec = p[1] " " len " " q[1] " " q[2] " " $3 " " $4 " " $5 " " $6
+		}
+		END { if (rec != "") print rec }' "$JP_IPOE_RULES" 2>/dev/null)
 	[ -n "$rec" ] || return 1
 
 	# shellcheck disable=SC2086
 	set -- $rec
-	table="$1"; o1="$3"; o2="$4"; o3="$5"
-
-	case "$table" in
-		31)
-			ip6prefix=$(printf '%x:%x::' "$h0" "$(( h1 & 0xfffe ))")
-			ip6plen=31; psidlen=8; offset=4; ealen=25; ip4plen=15
-			ipaddr="$o1.$o2.0.0" ;;
-		38)
-			ip6prefix=$(printf '%x:%x:%x::' "$h0" "$h1" "$(( h2 & 0xfc00 ))")
-			ip6plen=38; psidlen=8; offset=4; ealen=18; ip4plen=22
-			ipaddr="$o1.$o2.$o3.0" ;;
-		38_20)
-			ip6prefix=$(printf '%x:%x:%x::' "$h0" "$h1" "$(( h2 & 0xfc00 ))")
-			ip6plen=38; psidlen=6; offset=6; ealen=18; ip4plen=20
-			ipaddr="$o1.$o2.$o3.0" ;;
-	esac
-
-	br=""
-	if [ "$p31" -ge $((0x24047a80)) ] && [ "$p31" -lt $((0x24047a84)) ]; then
-		br=2001:260:700:1::1:275
-	elif [ "$p31" -ge $((0x24047a84)) ] && [ "$p31" -lt $((0x24047a88)) ]; then
-		br=2001:260:700:1::1:276
-	elif { [ "$p31" -ge $((0x240b0010)) ] && [ "$p31" -lt $((0x240b0014)) ]; } || \
-	     { [ "$p31" -ge $((0x240b0250)) ] && [ "$p31" -lt $((0x240b0254)) ]; }; then
-		br=2404:9200:225:100::64
-	elif [ "$table" = "38_20" ]; then
-		br=2001:380:a120::9
-	fi
+	ip6prefix="$1"; ip6plen="$2"; ipaddr="$3"; ip4plen="$4"
+	ealen="$5"; psidlen="$6"; offset="$7"; br="$8"
 
 	printf "JP_AUTO_IPADDR='%s'\n" "$ipaddr"
 	printf "JP_AUTO_IP4PREFIXLEN='%s'\n" "$ip4plen"

@@ -263,10 +263,20 @@ regardless of LAN relay mode. Manual mode requires `br_addr`, `ipaddr` and
 `ip6prefix` before any setup writes; there is no prefixless PD-matching mode.
 
 Automatic lookup uses the bundled [`mape-rules`](../root/usr/share/jp-ipoe/mape-rules)
-data: JPNE tables `38` / `31` and OCN table `38_20`. `resolve` supplies the
-matched rule as `JP_AUTO_*` shell assignments; `mapcalc` still computes the
-host IPv4 address, PSID and ports. Unsupported prefixes fail lookup, rather
-than silently selecting another provider. Manual-mode numeric defaults
+data, one basic mapping rule per line:
+`<ipv6 prefix>/<len> <ipv4 prefix>/<len> <ea-len> <psid-len> <psid-offset> <br>`.
+The longest matching IPv6 prefix wins; no rule contains another, and the
+regression test checks alignment and PSID length for every line. v6plus and
+IPv6 Option rules come from the fc2 calculator tables. OCN Virtual Connect
+rules are the list fetched from the OCN rule server (`/33` to `/40`,
+including blocks the fc2 calculator reports as unsupported), published as
+`ocn-map-rules.txt` in [imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).
+To refresh OCN data, convert that file's
+`<prefix> <len> <ipv4> <len> <psid-len> <ea-len> <br>` columns with offset
+`6`. `resolve` supplies the matched rule as `JP_AUTO_*` shell assignments
+and validates each field first, because callers eval the output; `mapcalc`
+still computes the host IPv4 address, PSID and ports. Unsupported prefixes
+fail lookup, rather than silently selecting another provider. Manual-mode numeric defaults
 `20/38/18/6/6` are OCN-oriented, not a universal rule.
 
 ### Event-assisted waits
@@ -565,4 +575,5 @@ router's deployment history as the product's support contract.
 - [RFC 7597: MAP-E](https://datatracker.ietf.org/doc/html/rfc7597)
 - [Legacy MAP draft](https://datatracker.ietf.org/doc/html/draft-ietf-softwire-map-03)
 - [MAP-E calculator and rule-table source](http://ipv4.web.fc2.com/map-e.html)
+- [OCN Virtual Connect rule list](https://github.com/imototakashi/ocnvc-calculation)
 - [OCN connectivity test](https://v6test.ocn.ne.jp/)
