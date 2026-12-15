@@ -345,7 +345,8 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
   const protocol = read('root/usr/share/jp-ipoe/map.sh')
     .replace(/^\. \/usr\/share\/jp-ipoe\/forward\.sh$/m, '')
     .replaceAll('/tmp/map-', tmp + '/map-')
-    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
+    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets')
+    .replaceAll('/sys/kernel/debug/hnat/', tmp + '/hnat/');
   const protocolMocks = `
 json_get_vars() { local v; for v in "$@"; do case "$v" in
  maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
@@ -452,6 +453,30 @@ stock_gone setup
 stock; ubus() { return 4; }
 proto_map_teardown wan6mape
 stock_gone teardown
+exit 0
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
+
+  run('MAP-E setup switches mtkhnat to MAP-E mode before publishing; a failed switch only warns', protocolMocks + `
+jp_ipoe_run_helper() { :; }
+T="$TEST_TMP/hnat/mape_toggle"
+mkdir -p "$TEST_TMP/hnat"; echo 0 > "$T"
+proto_send_update() { [ "$(cat "$T")" = 1 ] || fail published-before-hnat-switch; PUBLISHED=1; }
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup
+[ "$PUBLISHED" = 1 ] || fail not-published
+proto_send_update() { PUBLISHED=1; }
+rm -f "$T"; PUBLISHED=
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup-without-hnat
+[ "$PUBLISHED" = 1 ] && [ ! -e "$T" ] || fail created-hnat-switch
+mkdir "$T"; PUBLISHED=
+proto_map_setup wan6mape wan6mape >/dev/null 2>"$TEST_TMP/hnat-warn" || fail hnat-failure-fatal
+[ "$PUBLISHED" = 1 ] || fail hnat-failure-blocked-publish
+warn="$(cat "$TEST_TMP/hnat-warn")"
+case "$warn" in *'Cannot switch MediaTek HNAT'*) ;; *) fail "silent hnat failure: $warn";; esac
+rmdir "$T"; echo 0 > "$T"
+json_get_vars() { local v; for v in "$@"; do case "$v" in
+ maptype) export "$v=lw4o6";; tunlink) export "$v=wan6";; *) export "$v=";; esac; done; }
+proto_map_setup wan6mape wan6mape >/dev/null || fail lw4o6-setup
+[ "$(cat "$T")" = 0 ] || fail switched-hnat-for-lw4o6
 exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 

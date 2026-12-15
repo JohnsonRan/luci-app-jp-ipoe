@@ -360,6 +360,16 @@ if the stock handler ran before this one was installed, and the next fw4
 reload would add rules that ignore forwarding reservations. Setup and
 teardown remove only the files for their own map.
 
+### MediaTek vendor HNAT
+
+The vendor `mtkhnat` driver (for example GL.iNet firmware) offloads ipip6
+tunnels as DS-Lite unless `/sys/kernel/debug/hnat/mape_toggle` is 1. In
+DS-Lite mode, IPv4 downloads from LAN clients stall after roughly 50-130 KB
+once the hardware binds the flow, while downloads on the router work. MAP-E
+setup writes 1 before publishing the tunnel. The write is idempotent; a
+failure is logged, not fatal. Mainline `mtk_ppe` has no such file, so this is
+a no-op there.
+
 ### UDP via PPPoE and TCP conntrack tuning
 
 Both options are off by default and are managed state: Stop (and therefore

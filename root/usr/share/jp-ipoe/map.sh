@@ -39,6 +39,8 @@ JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 JP_IPOE_CE_DAD_WAIT="15"
 # Per-map SNAT files that fw4 includes for the stock handler of map-8 and later.
 JP_IPOE_STOCK_PORTSETS="/var/run/map-portsets"
+# Vendor MediaTek HNAT (mtkhnat) offload mode switch; mainline mtk_ppe has none.
+JP_IPOE_HNAT_MAPE="/sys/kernel/debug/hnat/mape_toggle"
 
 
 [ -n "$INCLUDE_ONLY" ] || {
@@ -63,6 +65,17 @@ jp_ipoe_drop_stock_portsets() {
 	for f in "$JP_IPOE_STOCK_PORTSETS/map-$1.nft" "$JP_IPOE_STOCK_PORTSETS/chains/map-$1.nft"; do
 		rm -f "$f" "$f.tmp"
 	done
+}
+
+# mtkhnat offloads ipip6 tunnels as DS-Lite by default. Once it binds a LAN
+# IPv4 flow, the download stalls after tens of KB. Writing 1 selects MAP-E
+# mode and is idempotent. A failed switch is reported, not fatal: the stock
+# handler never switches either.
+jp_ipoe_hnat_mape() {
+	[ -e "$JP_IPOE_HNAT_MAPE" ] || return 0
+	echo 1 > "$JP_IPOE_HNAT_MAPE" 2>/dev/null ||
+		echo "Cannot switch MediaTek HNAT to MAP-E mode; offloaded LAN IPv4 flows may stall" >&2
+	return 0
 }
 
 # netifd puts the CE address on the PD interface through the "<cfg>_" alias.
@@ -310,6 +323,7 @@ proto_map_setup() {
 		fi
 	fi
 
+	[ "$maptype" = "map-e" ] && jp_ipoe_hnat_mape
 	proto_send_update "$cfg"
 }
 
