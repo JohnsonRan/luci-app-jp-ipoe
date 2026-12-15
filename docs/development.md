@@ -80,7 +80,7 @@ not a live-line connectivity test.
 | [`config.sh`](../root/usr/share/jp-ipoe/config.sh) | Loads plugin settings and saved IPv4 forwarding rules from UCI. |
 | [`jp-ipoe-info`](../root/usr/libexec/jp-ipoe-info) | Status and offline MAP-E parameter lookup. |
 | [`map.sh`](../root/usr/share/jp-ipoe/map.sh) | Patched netifd MAP protocol handler; publishes redirects after SNAT reservation. |
-| [`jp-ipoe-map-nft`](../root/usr/libexec/jp-ipoe-map-nft) | Generates, checks and removes per-interface SNAT tables. |
+| [`jp-ipoe-map-nft`](../root/usr/libexec/jp-ipoe-map-nft) | Manages per-interface SNAT allocation via weighted `nft` (`inet jpipoe_<cfg>`) or optional `mape-snat-ctl` (`kmod`). |
 | [`jp-ipoe-forward`](../root/usr/libexec/jp-ipoe-forward), [`forward.sh`](../root/usr/share/jp-ipoe/forward.sh) | Validates and updates IPv4 forwarding and native IPv6 allowances. |
 
 Plugin configuration and IPv4 `forward` sections live in `/etc/config/jp_ipoe`.
@@ -342,7 +342,16 @@ mappings across separate destinations.
 
 The helper recreates `inet jpipoe_<cfg>` in one nft transaction, preserving
 existing conntrack mappings and removing obsolete pool chains. Teardown removes
-the per-interface table.
+the per-interface table (and any `mape-snat-ctl` `--ifname` policy).
+
+When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
+`mape-snat-ctl` packages are installed and loaded, `jp-ipoe-map-nft` installs an
+`--ifname map-<cfg>` policy (priority `90`, ahead of `fw4`'s `100` and behind
+`jpipoe_<cfg>`'s `0`) via `mape-snat-ctl set` before removing any existing
+`jpipoe_<cfg>` table, and conversely installs `jpipoe_<cfg>` before calling
+`mape-snat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
+If capability checks fail (`mape-snat-ctl` missing or module not loaded),
+`validate_config` and `apply_rules` abort before changing live state.
 
 ### UDP via PPPoE and TCP conntrack tuning
 

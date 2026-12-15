@@ -194,6 +194,23 @@ return view.extend({
 			{ id: 's-mape-ipv4', label: _('MAP-E IPv4 Address'), get: function(d) { return { text: d.mape_ipv4 || _('Not assigned'), ok: !!d.mape_ipv4 }; } },
 			{ id: 's-br-addr', label: _('Border Relay (BR)'), get: function(d) { return { text: d.br_addr || _('Not set'), ok: !!d.br_addr }; } },
 			{ id: 's-port-info', label: _('Assigned Port Ranges'), get: function(d) { return { text: d.port_info || '-' }; } },
+			{ id: 's-snat-backend', label: _('SNAT Backend'), get: function(d) {
+				if (d.snat_backend === 'kmod') {
+					var ms = d.mape_snat || {};
+					var details = [];
+					if (/^[0-9]+$/.test(ms.selected || ''))
+						details.push(_('Mapped flows') + ': ' + ms.selected);
+					if (/^[0-9]+$/.test(ms.exhausted || '') && ms.exhausted !== '0')
+						details.push(_('Exhausted') + ': ' + ms.exhausted);
+					return {
+						text: _('Kernel module (mape_snat)') + (details.length ? ' (' + details.join(', ') + ')' : ''),
+						ok: true
+					};
+				}
+				if (d.snat_backend === 'nft')
+					return { text: _('nftables (weighted rotation)'), ok: true };
+				return { text: '-' };
+			} },
 			{ id: 's-pppoe-metric', label: _('PPPoE Fallback Metric'), get: function(d) { return { text: d.pppoe_fallback_metrics || _('None') }; } },
 			{ id: 's-ct-count', label: _('Conntrack entries / limit'), get: function(d) { return { text: counter(d, 'count') + ' / ' + counter(d, 'max') }; } },
 			{ id: 's-ct-insert-failed', label: _('Conntrack insert failures'), get: function(d) { return { text: counter(d, 'insert_failed') }; } },
@@ -314,6 +331,12 @@ return view.extend({
 		};
 		o.optional = true;
 		o.placeholder = '2938 7088 10233';
+
+		o = s.option(form.ListValue, 'snat_backend', _('SNAT Backend'), _('Choose how outbound IPv4 ports are allocated across MAP-E port ranges. Kernel module requires kmod-mape-snat and mape-snat-ctl; switching applies to a running tunnel without restart.'));
+		o.value('nft', _('nftables (weighted rotation, default)'));
+		o.value('kmod', _('Kernel module (mape_snat, cross-block search)'));
+		o.default = 'nft';
+		o.rmempty = false;
 
 		o = s.option(form.Flag, 'dhcpv6_relay', _('Enable DHCPv6/NDP Relay'), _('Enable for RA /64 without prefix delegation (PD). With PD, disable to use server mode.'));
 		o.default = o.enabled;

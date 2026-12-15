@@ -46,6 +46,41 @@ jp_ipoe_info_conntrack() {
 	json_close_object
 }
 
+jp_ipoe_info_snat() {
+	local mape_iface="$1"
+	local safe_cfg backend="" selected="" exhausted="" budget_miss="" active_claims=""
+	local stats_out="" line key val
+
+	safe_cfg="$(printf '%s' "$mape_iface" | tr -c 'A-Za-z0-9_' '_')"
+	if command -v mape-snat-ctl >/dev/null 2>&1 &&
+		mape-snat-ctl get --ifname "map-$mape_iface" >/dev/null 2>&1; then
+		backend="kmod"
+		if stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
+			for line in $stats_out; do
+				key="${line%%=*}"
+				val="${line#*=}"
+				case "$val" in ''|*[!0-9]*) continue ;; esac
+				case "$key" in
+					selected) selected="$val" ;;
+					exhausted) exhausted="$val" ;;
+					budget_miss) budget_miss="$val" ;;
+					active_claims) active_claims="$val" ;;
+				esac
+			done
+		fi
+	elif nft list table inet "jpipoe_$safe_cfg" >/dev/null 2>&1; then
+		backend="nft"
+	fi
+
+	json_add_string "snat_backend" "$backend"
+	json_add_object mape_snat
+	json_add_string selected "$selected"
+	json_add_string exhausted "$exhausted"
+	json_add_string budget_miss "$budget_miss"
+	json_add_string active_claims "$active_claims"
+	json_close_object
+}
+
 jp_ipoe_info_status() {
 	local wan6_iface="$1"
 	local mape_iface="$2"
@@ -97,6 +132,7 @@ jp_ipoe_info_status() {
 	json_add_string "br_addr" "${br_addr:-}"
 	json_add_string "port_info" "${port_info:-}"
 	json_add_string "pppoe_fallback_metrics" "${pppoe_fallback_metrics:-}"
+	jp_ipoe_info_snat "$mape_iface"
 	jp_ipoe_info_conntrack
 	json_dump
 }

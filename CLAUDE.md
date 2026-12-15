@@ -16,7 +16,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 | `root/usr/sbin/jp-ipoe-setup` | Entry point: `start`, `repair`, `apply`/`apply_repair`/`apply_status`, `stop`, `boot`, `status`, `resolve`, `forward_*`, `uninstall` (package prerm only). Mutations run under `run_locked`. |
 | `root/usr/share/jp-ipoe/config.sh` | `jp_ipoe_config_load` defaults, shared helpers (`jp_ipoe_mapcalc_lookup`, `find_pppoe_sections`). |
 | `root/usr/share/jp-ipoe/map.sh` | Patched netifd MAP protocol; installed by `jp-ipoe-install-map` (backup `map.sh.orig`, `restore` on prerm). |
-| `root/usr/libexec/jp-ipoe-map-nft` | Multi-range SNAT table `inet jpipoe_<cfg>`. |
+| `root/usr/libexec/jp-ipoe-map-nft` | Multi-range SNAT backend selector: weighted `nft` (`inet jpipoe_<cfg>`) default or optional `mape-snat-ctl` (`kmod`). |
 | `root/usr/libexec/jp-ipoe-info` | Status JSON, offline rule lookup (`resolve`, `resolve_addr`) from `mape-rules`. |
 | `root/usr/libexec/jp-ipoe-forward` + `share/jp-ipoe/forward.sh` | IPv4 DNAT forwards (netifd data) and native IPv6 fw4 rules. |
 | `root/usr/libexec/jp-ipoe-readonly` | Only exec path for the read ACL. |
@@ -57,7 +57,8 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 **SNAT**
 - Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment. Weight the rotation by port count (`mod RANGETOTAL`, one interleaved slot per port); an even per-pool rotation overloads the one-port fragments that reservations leave behind.
 - Do not force single-port preservation.
-- Recreate the table in one nft transaction.
+- Recreate the nft table in one nft transaction.
+- Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`.
 
 **UDP via PPPoE / liberal TCP conntrack**
 - Both are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.

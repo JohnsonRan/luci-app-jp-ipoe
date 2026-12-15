@@ -81,6 +81,13 @@ Leave **MAP-E Interface Name** as `wan6mape` unless you need another name.
 does not open them for inbound access. Port Forwarding manages its own
 reservations, so you do not need to copy its ports into this field.
 
+**SNAT Backend** defaults to `nft` (weighted nftables rotation across `pool_*`
+chains). When the optional companion packages `kmod-mape-snat` and
+`mape-snat-ctl` ([openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat))
+are installed and loaded, you can switch to `kmod` (`mape_snat`) for cross-block
+kernel port search; switching takes effect on Apply without restarting MAP-E,
+and `nft` remains the safe default if the module is unavailable.
+
 ### Optional tuning
 
 **Route UDP via PPPoE** (off by default) sends new LAN IPv4 UDP flows, such as

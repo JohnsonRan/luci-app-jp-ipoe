@@ -531,3 +531,27 @@ msgstr "宽松 TCP 连接跟踪"
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
 msgid "Set nf_conntrack_tcp_be_liberal=1 so out-of-window TCP packets (common with flow offloading) are not marked invalid and dropped by fw4. Applied on Apply without restarting MAP-E; removed on Stop."
 msgstr "设置 nf_conntrack_tcp_be_liberal=1，避免窗口外的 TCP 包（开启流量卸载时常见）被标记为 invalid 并被 fw4 丢弃。应用时直接生效，不重启 MAP-E；停止时移除。"
+
+msgid "SNAT Backend"
+msgstr "SNAT 后端"
+
+msgid "Mapped flows"
+msgstr "已映射流数"
+
+msgid "Exhausted"
+msgstr "端口耗尽"
+
+msgid "Kernel module (mape_snat)"
+msgstr "内核模块 (mape_snat)"
+
+msgid "nftables (weighted rotation)"
+msgstr "nftables（加权轮询）"
+
+msgid "Choose how outbound IPv4 ports are allocated across MAP-E port ranges. Kernel module requires kmod-mape-snat and mape-snat-ctl; switching applies to a running tunnel without restart."
+msgstr "选择在 MAP-E 端口段之间分配出站 IPv4 端口的方式。内核模块模式需要已加载 kmod-mape-snat 和 mape-snat-ctl；切换会在不重启隧道的情况下热更新生效。"
+
+msgid "nftables (weighted rotation, default)"
+msgstr "nftables（加权轮询，默认）"
+
+msgid "Kernel module (mape_snat, cross-block search)"
+msgstr "内核模块 (mape_snat，跨端口段搜索)"

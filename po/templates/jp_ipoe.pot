@@ -521,3 +521,27 @@ msgstr ""
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:339
 msgid "Set nf_conntrack_tcp_be_liberal=1 so out-of-window TCP packets (common with flow offloading) are not marked invalid and dropped by fw4. Applied on Apply without restarting MAP-E; removed on Stop."
 msgstr ""
+
+msgid "SNAT Backend"
+msgstr ""
+
+msgid "Mapped flows"
+msgstr ""
+
+msgid "Exhausted"
+msgstr ""
+
+msgid "Kernel module (mape_snat)"
+msgstr ""
+
+msgid "nftables (weighted rotation)"
+msgstr ""
+
+msgid "Choose how outbound IPv4 ports are allocated across MAP-E port ranges. Kernel module requires kmod-mape-snat and mape-snat-ctl; switching applies to a running tunnel without restart."
+msgstr ""
+
+msgid "nftables (weighted rotation, default)"
+msgstr ""
+
+msgid "Kernel module (mape_snat, cross-block search)"
+msgstr ""

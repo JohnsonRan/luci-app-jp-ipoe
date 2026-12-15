@@ -2547,6 +2547,161 @@ done
   assert.doesNotMatch(read('root/etc/init.d/jp_ipoe'), /procd_add_reload_trigger|reload_service/);
   console.log('PASS no dead BR action and no config reload trigger');
 
+  run('SNAT kmod backend: installs ifname policy before nft delete, switches back gap-free, and fails closed', `
+mkdir -p "$TEST_TMP/ctl-bin"
+CTL_DIR="$(cd "$TEST_TMP/ctl-bin" && pwd)"
+cat > "$TEST_TMP/ctl-bin/mape-snat-ctl" <<'CTL'
+#!/bin/sh
+echo "CTL $*" >> "$TEST_TMP/backend-order"
+case "$1" in
+  stats) [ "\${CTL_STATS_FAIL:-0}" = 0 ] ;;
+  set) [ "\${CTL_SET_FAIL:-0}" = 0 ] ;;
+  get) [ "\${CTL_PRESENT:-1}" = 1 ] ;;
+  del) [ "\${CTL_DEL_FAIL:-0}" = 0 ] ;;
+  *) exit 1 ;;
+esac
+CTL
+chmod +x "$TEST_TMP/ctl-bin/mape-snat-ctl"
+nft() {
+  echo "NFT $*" >> "$TEST_TMP/backend-order"
+  case "$1" in
+    -f) [ "\${NFT_FAIL:-0}" = 0 ] && cat >/dev/null || { cat >/dev/null; return 1; } ;;
+    list) [ "\${NFT_PRESENT:-1}" = 1 ] ;;
+    delete) [ "\${NFT_PRESENT:-1}" = 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+DB_jp_ipoe_config_snat_backend=kmod
+: > "$TEST_TMP/backend-order"
+PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' || fail kmod-apply
+[ "$(sed -n '1p' "$TEST_TMP/backend-order")" = "CTL stats" ] || fail stats-preflight
+grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 2000-2001 --reserve 1000 1001' "$TEST_TMP/backend-order" || fail kmod-set-args
+[ "$(grep -n 'CTL set ' "$TEST_TMP/backend-order" | cut -d: -f1)" -lt "$(grep -n 'NFT delete table inet jpipoe_wan6mape' "$TEST_TMP/backend-order" | cut -d: -f1)" ] || fail kmod-switch-order
+
+# Missing/unloaded module must fail before touching nft.
+: > "$TEST_TMP/backend-order"
+CTL_STATS_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-unloaded
+grep -q '^ERROR: Kernel SNAT backend' "$TEST_TMP/kmod-err" || fail kmod-unloaded-err
+grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-unloaded
+: > "$TEST_TMP/backend-order"
+CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' && fail kmod-set-fail
+grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-set-fail
+
+# Switching kmod -> nft applies nft -f BEFORE deleting the kmod policy.
+DB_jp_ipoe_config_snat_backend=nft
+: > "$TEST_TMP/backend-order"
+PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-nft
+[ "$(grep -n 'NFT -f -' "$TEST_TMP/backend-order" | cut -d: -f1)" -lt "$(grep -n 'CTL del --ifname map-wan6mape' "$TEST_TMP/backend-order" | cut -d: -f1)" ] || fail switchback-order
+
+# Teardown cleans whichever backend(s) are active and succeeds for kmod-only.
+: > "$TEST_TMP/backend-order"
+NFT_PRESENT=0 CTL_PRESENT=1 PATH="$CTL_DIR:$PATH" teardown_rules wan6mape || fail kmod-only-teardown
+grep -Fxq 'CTL del --ifname map-wan6mape' "$TEST_TMP/backend-order" || fail kmod-teardown-missing-del
+! grep -q '^NFT delete' "$TEST_TMP/backend-order" || fail spurious-nft-delete
+exit 0
+`, nft);
+
+  run('SNAT kmod backend validation, configuration_is_current, and uninstall check', `
+mkdir -p "$TEST_TMP/ctl-bin2"
+CTL_DIR2="$(cd "$TEST_TMP/ctl-bin2" && pwd)"
+cat > "$TEST_TMP/ctl-bin2/mape-snat-ctl" <<'CTL'
+#!/bin/sh
+case "$1" in
+  stats) [ "\${CTL_OK:-1}" = 1 ] ;;
+  get) [ "\${CTL_GET_FAIL:-0}" = 0 ] && { [ "$#" = 1 ] || [ "\${CTL_POL:-1}" = 1 ]; } ;;
+  *) exit 1 ;;
+esac
+CTL
+chmod +x "$TEST_TMP/ctl-bin2/mape-snat-ctl"
+find_firewall_zone() { echo uplink; }
+resolve_ipoe_firewall_zone() { echo uplink; }
+DB_jp_ipoe_config_wan_device=eth0
+DB_jp_ipoe_config_wan6_iface=wan6
+DB_jp_ipoe_config_mape_iface=wan6mape
+DB_jp_ipoe_config_auto=1
+DB_jp_ipoe_config_snat_backend=bogus
+jp_ipoe_config_load
+validate_config 2>"$TEST_TMP/val-err" && fail invalid-backend
+grep -q '^ERROR: Invalid SNAT backend' "$TEST_TMP/val-err" || fail invalid-backend-msg
+DB_jp_ipoe_config_snat_backend=kmod
+jp_ipoe_config_load
+PATH="/usr/bin:/bin" validate_config 2>"$TEST_TMP/val-err" && fail missing-ctl
+grep -q '^ERROR: SNAT backend .kmod. requires' "$TEST_TMP/val-err" || fail missing-ctl-msg
+CTL_OK=0 PATH="$CTL_DIR2:$PATH" validate_config && fail unloaded-kmod
+CTL_OK=1 PATH="$CTL_DIR2:$PATH" validate_config || fail loaded-kmod
+
+# configuration_is_current recognizes live kmod policy when nft table is absent.
+check_snat_present() {
+  nft list table inet "jpipoe_$MAPE_IFACE" >/dev/null 2>&1 ||
+    { command -v mape-snat-ctl >/dev/null 2>&1 &&
+      mape-snat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; }
+}
+grep -Fq 'mape-snat-ctl get --ifname "map-$MAPE_IFACE"' root/usr/sbin/jp-ipoe-setup || fail setup-missing-kmod-current-check
+MAPE_IFACE=wan6mape
+nft() { [ "$1" = 'list' ] && [ "$2" = 'tables' ] && echo 'table inet fw4' || return 1; }
+PATH="$CTL_DIR2:$PATH" CTL_POL=1 check_snat_present || fail kmod-current-check
+
+# cmd_uninstall fails if a kernel SNAT policy remains after teardown.
+cmd_stop() { return 0; }
+wait_for_mape_removal() { return 0; }
+PATH="$CTL_DIR2:$PATH" CTL_OK=1 CTL_POL=1 cmd_uninstall 2>"$TEST_TMP/uninst-err" && fail lingering-kmod-policy
+grep -q '^ERROR: Kernel SNAT policy for map-wan6mape remains' "$TEST_TMP/uninst-err" || fail lingering-kmod-msg
+CTL_POL=0 PATH="$CTL_DIR2:$PATH" cmd_uninstall || fail clean-kmod-uninstall
+exit 0
+`, setup
+  .replace('sh /usr/libexec/jp-ipoe-map-nft', 'true')
+  .replaceAll('sh /usr/libexec/jp-ipoe-install-map', 'true') + `
+DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
+`);
+
+  const kmodStatusOut = run('status reports kmod SNAT backend and counters when active', `
+mkdir -p "$TEST_TMP/ctl-bin3"
+CTL_DIR3="$(cd "$TEST_TMP/ctl-bin3" && pwd)"
+cat > "$TEST_TMP/ctl-bin3/mape-snat-ctl" <<'CTL'
+#!/bin/sh
+case "$1" in
+  get) [ "$2 $3" = '--ifname map-wan6mape' ] ;;
+  stats) printf 'selected=42\nexhausted=1\nbudget_miss=0\nactive_claims=0\n' ;;
+  *) exit 1 ;;
+esac
+CTL
+chmod +x "$TEST_TMP/ctl-bin3/mape-snat-ctl"
+uci() { return 1; }
+conntrack() { return 1; }
+PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
+`, info);
+  assert.match(kmodStatusOut, /^snat_backend=kmod$/m);
+  assert.match(kmodStatusOut, /^selected=42$/m);
+  assert.match(kmodStatusOut, /^exhausted=1$/m);
+
+  // LuCI UI + i18n + Makefile checks for snat_backend
+  assert.match(js, /form\.ListValue,\s*'snat_backend'/);
+  assert.match(js, /o\.value\('nft'/);
+  assert.match(js, /o\.value\('kmod'/);
+  const backendField = view.statusFields().find(f => f.id === 's-snat-backend');
+  assert(backendField, 'statusFields includes s-snat-backend');
+  assert.equal(backendField.get({ snat_backend: 'kmod', mape_snat: { selected: '42', exhausted: '1' } }).text,
+    'Kernel module (mape_snat) (Mapped flows: 42, Exhausted: 1)');
+  assert.equal(backendField.get({ snat_backend: 'nft' }).text, 'nftables (weighted rotation)');
+  assert.equal(backendField.get({ snat_backend: '' }).text, '-');
+  const potText = read('po/templates/jp_ipoe.pot');
+  const zhPoText = read('po/zh_Hans/jp_ipoe.po');
+  for (const msgid of [
+    'SNAT Backend',
+    'Mapped flows',
+    'Exhausted',
+    'Kernel module (mape_snat)',
+    'nftables (weighted rotation)',
+    'nftables (weighted rotation, default)',
+    'Kernel module (mape_snat, cross-block search)'
+  ]) {
+    assert(potText.includes(`msgid "${msgid}"`), `pot missing ${msgid}`);
+    assert(zhPoText.includes(`msgid "${msgid}"`), `zh_Hans po missing ${msgid}`);
+  }
+  const pkgMakefile = read('Makefile');
+  assert.doesNotMatch(pkgMakefile, /kmod-mape-snat|mape-snat-ctl/,
+    'luci-app-jp-ipoe must keep kmod-mape-snat optional so standalone builds succeed');
+  console.log('PASS kmod SNAT backend integration, validation, teardown/uninstall, UI and i18n');
 
   console.log(`PASS ${count} backend checks + package/UI structure and shell/JS syntax. Real browser/OpenWrt kernel not exercised.`);
 } finally {

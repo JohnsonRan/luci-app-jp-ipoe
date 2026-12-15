@@ -21,6 +21,19 @@ load_reserved_ports() {
 	return 0
 }
 
+load_snat_backend() {
+	if [ -n "${JP_IPOE_SNAT_BACKEND:-}" ]; then
+		SNAT_BACKEND="$JP_IPOE_SNAT_BACKEND"
+	elif command -v config_load >/dev/null 2>&1 &&
+		command -v config_get >/dev/null 2>&1; then
+		config_load jp_ipoe
+		config_get SNAT_BACKEND config snat_backend "nft"
+	else
+		SNAT_BACKEND="nft"
+	fi
+	[ -n "$SNAT_BACKEND" ] || SNAT_BACKEND="nft"
+}
+
 build_ranges() {
 	local range
 	# Normalize the union before grouping; reservations split, never bridge, runs.
@@ -71,13 +84,41 @@ apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
 	local nft_table range port index proto
 
+	load_snat_backend
+	case "$SNAT_BACKEND" in
+		nft|kmod) ;;
+		*)
+			echo "ERROR: Invalid SNAT backend '$SNAT_BACKEND': expected 'nft' or 'kmod'." >&2
+			return 1
+			;;
+	esac
+
 	load_reserved_ports "$cfg" "$snat_ip" || return 1
 	jp_forward_select "$portsets" "$DONT_SNAT_TO" "" >/dev/null || {
 		echo "ERROR: No assigned port is left for outbound NAT after the reserved IPv4 ports (or the port set is invalid)." >&2
 		return 1
 	}
-	build_ranges "$portsets" || return 1
 	nft_table="$(table_name "$cfg")"
+
+	if [ "$SNAT_BACKEND" = "kmod" ]; then
+		if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
+			! mape-snat-ctl stats >/dev/null 2>&1; then
+			echo "ERROR: Kernel SNAT backend (kmod-mape-snat / mape-snat-ctl) is not available." >&2
+			return 1
+		fi
+		if [ -n "$DONT_SNAT_TO" ]; then
+			mape-snat-ctl set --ifname "$link" --ip "$snat_ip" --ports "$portsets" \
+				--reserve "$DONT_SNAT_TO" >/dev/null || return 1
+		else
+			mape-snat-ctl set --ifname "$link" --ip "$snat_ip" --ports "$portsets" >/dev/null || return 1
+		fi
+		# mape_snat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
+		# priority-0 nft table only after the kernel policy is active.
+		nft delete table inet "$nft_table" 2>/dev/null || true
+		return 0
+	fi
+
+	build_ranges "$portsets" || return 1
 
 	{
 		# A single transaction, including deletion: no unreserved/empty live gap.
@@ -105,15 +146,27 @@ apply_rules() {
 		done
 		printf 'add rule inet %s srcnat ip protocol icmp icmp type echo-request oifname "%s" numgen inc mod %s vmap { %s }\n' "$nft_table" "$link" "$RANGETOTAL" "$RANGEMAP"
 		printf 'add rule inet %s srcnat ip protocol icmp icmp type != echo-request oifname "%s" snat ip to %s\n' "$nft_table" "$link" "$snat_ip"
-	} | nft -f -
+	} | nft -f - || return 1
+
+	if command -v mape-snat-ctl >/dev/null 2>&1; then
+		mape-snat-ctl del --ifname "$link" >/dev/null 2>&1 || true
+	fi
+	return 0
 }
 
 teardown_rules() {
 	local cfg="$1"
-	local nft_table
+	local nft_table rc=0
 
 	nft_table="$(table_name "$cfg")"
-	nft delete table inet "$nft_table" 2>/dev/null
+	if nft list table inet "$nft_table" >/dev/null 2>&1; then
+		nft delete table inet "$nft_table" 2>/dev/null || rc=1
+	fi
+	if command -v mape-snat-ctl >/dev/null 2>&1 &&
+		mape-snat-ctl get --ifname "map-$cfg" >/dev/null 2>&1; then
+		mape-snat-ctl del --ifname "map-$cfg" >/dev/null 2>&1 || rc=1
+	fi
+	return "$rc"
 }
 
 case "$1" in

@@ -987,6 +987,21 @@ validate_config() {
 		}
 	done
 
+	case "${SNAT_BACKEND:-nft}" in
+		nft) ;;
+		kmod)
+			if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
+				! mape-snat-ctl stats >/dev/null 2>&1; then
+				log_err "SNAT backend 'kmod' requires kmod-mape-snat (loaded) and mape-snat-ctl."
+				return 1
+			fi
+			;;
+		*)
+			log_err "Invalid SNAT backend '$SNAT_BACKEND': expected 'nft' or 'kmod'."
+			return 1
+			;;
+	esac
+
 	if [ "$UDP_VIA_PPPOE" = 1 ]; then
 		for port in $UDP_PPPOE_EXCLUDE_PORTS; do
 			jp_forward_port_valid "$port" || {
@@ -1330,8 +1345,11 @@ EOF
 		value="$(jp_ipoe_mapcalc_lookup "$fresh" "$suffix")"
 		[ -n "$value" ] && [ "$(jp_ipoe_mapcalc_lookup "$saved" "$suffix")" = "$value" ] || return 1
 	done
-	# Presence of the dedicated SNAT table only, not a rule-by-rule audit.
-	nft list table inet "jpipoe_$MAPE_IFACE" >/dev/null 2>&1
+	# Presence of an active SNAT backend (nft table or kmod policy); backend
+	# switches and reservation updates are applied hot by refresh_snat_reservations.
+	nft list table inet "jpipoe_$MAPE_IFACE" >/dev/null 2>&1 ||
+		{ command -v mape-snat-ctl >/dev/null 2>&1 &&
+		  mape-snat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; }
 )
 
 # dont_snat_to is consumed by the SNAT helper at bringup, never written to
@@ -1587,6 +1605,17 @@ cmd_uninstall() {
 	if printf '%s\n' "$tables" | grep -Fxq "table inet jpipoe_$MAPE_IFACE"; then
 		log_err "SNAT table jpipoe_$MAPE_IFACE remains after uninstall cleanup."
 		rc=1
+	fi
+	if command -v mape-snat-ctl >/dev/null 2>&1 &&
+		mape-snat-ctl stats >/dev/null 2>&1; then
+		if ! mape-snat-ctl get >/dev/null 2>&1; then
+			log_err "Cannot verify kernel SNAT policy removal before uninstall."
+			return 1
+		fi
+		if mape-snat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; then
+			log_err "Kernel SNAT policy for map-$MAPE_IFACE remains after uninstall cleanup."
+			rc=1
+		fi
 	fi
 	sh /usr/libexec/jp-ipoe-install-map restore || rc=1
 	return "$rc"
