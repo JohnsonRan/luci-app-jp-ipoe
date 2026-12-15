@@ -2,6 +2,25 @@
 
 . /lib/functions.sh
 
+# Optional event wakeup for the initial wait only. Keep the caller's deadline
+# across late/unsupported listeners; never count time spent in a helper twice.
+JP_IPOE_WAIT_HELPER="/usr/libexec/jp-ipoe-wait.uc"
+jp_ipoe_wait_event() {
+	local start end _ result
+	JP_IPOE_WAITED=0
+	[ -r "$JP_IPOE_WAIT_HELPER" ] && command -v ucode >/dev/null 2>&1 || return 1
+	read -r start _ < /proc/uptime || return 1
+	result="$(ucode "$JP_IPOE_WAIT_HELPER" "$1" "$2" "$3" 2>/dev/null)" || result=fallback
+	if [ "$result" = timeout ]; then
+		JP_IPOE_WAITED="$3"
+	else
+		read -r end _ < /proc/uptime || return 1
+		JP_IPOE_WAITED=$((${end%%.*} - ${start%%.*}))
+	fi
+	# Always recheck after a real wait, even if the listener disconnected.
+	[ "$result" = wake ] || [ "$JP_IPOE_WAITED" -gt 0 ]
+}
+
 jp_ipoe_config_load() {
 	config_load jp_ipoe
 	config_get_bool JP_IPOE_ENABLED config enabled "0"

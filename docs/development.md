@@ -273,6 +273,18 @@ host IPv4 address, PSID and ports. Unsupported prefixes fail lookup, rather
 than silently selecting another provider. Manual-mode numeric defaults
 `20/38/18/6/6` are OCN-oriented, not a universal rule.
 
+### Event-assisted waits
+
+For a pending WAN6 address or MAP bringup, `jp-ipoe-wait.uc` listens for
+netifd's `network.interface` events via ubus. For CE address DAD it watches
+RTNLGRP_IPV6_IFADDR via rtnl. These short-lived ucode helpers subscribe before
+reading status, recheck on notifications and use a 3s safety check for missed
+events. There is no persistent listener. The shell validates the result again,
+including netifd error codes and DAD failure. When the optional uloop, ubus
+or rtnl module is missing, or the listener exits early, the existing polling
+path uses the remaining time budget. This avoids polling latency; it does not
+shorten the NGN retransmit timer or bypass DAD.
+
 ### CE address and DAD
 
 The kernel's ip6 tunnel transmits only once its local (CE) address is
@@ -478,6 +490,14 @@ not establish live netifd/fw4 or Internet behavior. The runtime firewall inspect
 is exercised using JS-compatible ucode builtin substitutes; that is not native
 ucode compilation/execution. On Windows, the wrapper's executable Git mode is
 checked through Git (the host also needs Git Bash for the shell checks).
+
+### Native event checks
+
+On a Linux test host with ucode (uloop, ubus and rtnl), ubusd, ubus,
+iproute2, util-linux and network namespace privileges, run
+`sh tests/event-wait.sh`. It uses a private ubus socket and two temporary
+network namespaces, exercising timeout, event delivery, already-ready state,
+DAD success and address conflict. No router reboot or public traffic is needed.
 
 ### Native kernel checks
 

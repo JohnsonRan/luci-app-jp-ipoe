@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jp-forward-')).replace(/\\/g, '/');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const stripSources = s => s.replace(/^\. .*$/gm, '');
-const library = stripSources(read('root/usr/share/jp-ipoe/config.sh')) + '\n' +
+const library = stripSources(read('root/usr/share/jp-ipoe/config.sh')).replace('/usr/libexec/jp-ipoe-wait.uc', tmp + '/no-event-helper') + '\n' +
   stripSources(read('root/usr/share/jp-ipoe/forward.sh')).replaceAll('/proc/net/', tmp + '/proc/');
 const command = stripSources(read('root/usr/libexec/jp-ipoe-forward')).split('\njp_ipoe_config_load\ncase ')[0]
   .replaceAll('/proc/sys/kernel/random/uuid', tmp + '/uuid');
@@ -720,6 +720,38 @@ done
 
   const setup = stripSources(read('root/usr/sbin/jp-ipoe-setup')).split('# Entry point')[0]
     .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd');
+  run('event wakeups recheck WAN6, MAP errors and DAD; polling uses only the remaining budget', `
+sleep() { SLEPT=$((SLEPT + $1)); }
+jp_ipoe_wait_event() {
+ [ "$1 $2 $3" = "$EXPECT" ] || fail "wrong wait: $*"
+ CALLS=$((CALLS + 1)); JP_IPOE_WAITED="$USED"
+}
+network_get_subnet6() { [ "$CALLS" = 1 ] || return 1; export "$1=2001:db8::1/64"; }
+SLEPT=0; CALLS=0; USED=1; EXPECT='wan6 access6 10'
+wait_for_ipv6 access6 10 >/dev/null || fail wan6-not-ready
+[ "$CALLS/$SLEPT" = 1/0 ] || fail wan6-extra-poll
+network_is_up() { [ "$SLEPT" -ge 1 ]; }
+ubus() { echo '{}'; }
+CALLS=0; USED=2; MAPE_UP_WAIT_TIMEOUT=3; EXPECT='map ip4map 3'
+wait_for_mape_up ip4map || fail map-not-rechecked
+[ "$CALLS/$SLEPT" = 1/1 ] || fail map-budget
+network_is_up() { return 1; }
+ubus() { if [ "$CALLS" = 1 ]; then echo '{"errors":[{"code":"CE_DAD_FAILED"}]}'; else echo '{}'; fi; }
+SLEPT=0; CALLS=0; USED=3
+wait_for_mape_up ip4map 2>"$TEST_TMP/wake-err" && fail map-error-ignored
+grep -q 'CE_DAD_FAILED' "$TEST_TMP/wake-err" || fail lost-map-error
+[ "$CALLS/$SLEPT" = 1/0 ] || fail doubled-timeout
+jp_ipoe_ce_address_state() { if [ "$CALLS" = 1 ]; then echo "$AFTER"; else echo tentative; fi; }
+JP_IPOE_CE_DAD_WAIT=5; EXPECT='dad 2001:db8::1 5'
+CALLS=0; USED=2; AFTER=dadfailed
+jp_ipoe_wait_ce_address 2001:db8::1 >/dev/null
+[ "$?" = 2 ] && [ "$CALLS/$SLEPT" = 1/0 ] || fail lost-dad-failure
+CALLS=0; AFTER=tentative
+jp_ipoe_wait_ce_address 2001:db8::1 >/dev/null && fail spurious-wake
+[ "$CALLS/$SLEPT" = 1/3 ] || fail "DAD budget $CALLS/$SLEPT"
+exit 0
+`, setup + '\nINCLUDE_ONLY=1\n' + protocol);
+
   const hotplug = read('root/etc/hotplug.d/iface/95-jp-ipoe')
     .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd')
     .replace('/usr/sbin/jp-ipoe-setup', 'setup_mock');

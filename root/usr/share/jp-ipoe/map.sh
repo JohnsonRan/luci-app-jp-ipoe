@@ -32,7 +32,7 @@
 #
 #DONT_SNAT_TO="2938 7088 10233"
 
-JP_IPOE_PATCH_VERSION="2026.12.15.1"
+JP_IPOE_PATCH_VERSION="2026.12.15.2"
 JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 # Upper bound in seconds for the CE address DAD wait. DAD lasts dad_transmits x
 # RetransTimer; NTT NGN advertises a 10s RetransTimer, so about 10-11s there.
@@ -87,7 +87,7 @@ jp_ipoe_ce_address_state() {
 # other routes meanwhile. A timeout (1) is inconclusive; a confirmed
 # duplicate (2) must not install a default route through an unusable CE.
 jp_ipoe_wait_ce_address() {
-	local addr="$1" waited=0 state
+	local addr="$1" waited=0 state listened=0
 	while :; do
 		state="$(jp_ipoe_ce_address_state "$addr")"
 		case "$state" in
@@ -98,6 +98,13 @@ jp_ipoe_wait_ce_address() {
 				;;
 		esac
 		[ "$waited" -lt "$JP_IPOE_CE_DAD_WAIT" ] || break
+		if [ "$listened" = 0 ]; then
+			listened=1
+			if jp_ipoe_wait_event dad "$addr" "$JP_IPOE_CE_DAD_WAIT"; then
+				waited="$JP_IPOE_WAITED"
+				continue
+			fi
+		fi
 		sleep 1
 		waited=$((waited + 1))
 	done

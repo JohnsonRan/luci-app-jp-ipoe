@@ -196,16 +196,24 @@ jp_ipoe_uci_set_or_delete_option() {
 wait_for_ipv6() {
 	local iface="$1"
 	local timeout="${2:-60}"
-	local elapsed=0
+	local elapsed=0 listened=0
 	local ip6
 
 	log "Waiting for IPv6 address on $iface (timeout ${timeout}s)..."
-	while [ $elapsed -lt $timeout ]; do
+	while :; do
 		network_flush_cache
 		if network_get_subnet6 ip6 "$iface" && [ -n "$ip6" ]; then
 			log "Got IPv6 address: $ip6"
 			echo "$ip6"
 			return 0
+		fi
+		[ "$elapsed" -lt "$timeout" ] || break
+		if [ "$listened" = 0 ]; then
+			listened=1
+			if jp_ipoe_wait_event wan6 "$iface" "$timeout"; then
+				elapsed="$JP_IPOE_WAITED"
+				continue
+			fi
 		fi
 		sleep "$WAN6_IPV6_POLL_INTERVAL"
 		elapsed=$((elapsed + WAN6_IPV6_POLL_INTERVAL))
@@ -1122,9 +1130,9 @@ apply_dhcp_config() {
 # forwards) fails asynchronously. Report its error code instead of success.
 wait_for_mape_up() {
 	local iface="$1"
-	local elapsed=0 code
+	local elapsed=0 code listened=0
 
-	while [ "$elapsed" -lt "$MAPE_UP_WAIT_TIMEOUT" ]; do
+	while :; do
 		network_flush_cache
 		network_is_up "$iface" && return 0
 		code="$(ubus call "network.interface.$iface" status 2>/dev/null | jsonfilter -e '@.errors[0].code' 2>/dev/null)"
@@ -1132,6 +1140,14 @@ wait_for_mape_up() {
 			log_err "MAP-E interface $iface failed: $code"
 			return 1
 		}
+		[ "$elapsed" -lt "$MAPE_UP_WAIT_TIMEOUT" ] || break
+		if [ "$listened" = 0 ]; then
+			listened=1
+			if jp_ipoe_wait_event map "$iface" "$MAPE_UP_WAIT_TIMEOUT"; then
+				elapsed="$JP_IPOE_WAITED"
+				continue
+			fi
+		fi
 		sleep "$IFACE_STATE_POLL_INTERVAL"
 		elapsed=$((elapsed + IFACE_STATE_POLL_INTERVAL))
 	done
