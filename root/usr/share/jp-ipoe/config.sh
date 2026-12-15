@@ -2,23 +2,11 @@
 
 . /lib/functions.sh
 
-# Optional event wakeup for the initial wait only. Keep the caller's deadline
-# across late/unsupported listeners; never count time spent in a helper twice.
-JP_IPOE_WAIT_HELPER="/usr/libexec/jp-ipoe-wait.uc"
+# A valid wake can race a state change. Charge the elapsed time before
+# rechecking in the caller. A broken listener is not a completed DAD wait.
 jp_ipoe_wait_event() {
-	local start end _ result
-	JP_IPOE_WAITED=0
-	[ -r "$JP_IPOE_WAIT_HELPER" ] && command -v ucode >/dev/null 2>&1 || return 1
-	read -r start _ < /proc/uptime || return 1
-	result="$(ucode "$JP_IPOE_WAIT_HELPER" "$1" "$2" "$3" 2>/dev/null)" || result=fallback
-	if [ "$result" = timeout ]; then
-		JP_IPOE_WAITED="$3"
-	else
-		read -r end _ < /proc/uptime || return 1
-		JP_IPOE_WAITED=$((${end%%.*} - ${start%%.*}))
-	fi
-	# Always recheck after a real wait, even if the listener disconnected.
-	[ "$result" = wake ] || [ "$JP_IPOE_WAITED" -gt 0 ]
+	JP_IPOE_WAITED="$(ucode /usr/libexec/jp-ipoe-wait.uc "$@")" || return 1
+	case "$JP_IPOE_WAITED" in ''|*[!0-9]*) return 1 ;; esac
 }
 
 jp_ipoe_config_load() {

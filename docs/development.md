@@ -8,15 +8,15 @@ This document covers implementation, maintenance commands and validation.
 
 This is an OpenWrt LuCI package, not a standalone binary. `root/` supplies
 router filesystem files; `htdocs/` supplies LuCI JavaScript. Runtime package
-dependencies are `map` and `conntrack`; fw4 supplies ucode.
+dependencies are `map`, `conntrack`, `ucode`, `ucode-mod-uloop`,
+`ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
+firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/build-packages.yml) builds with OpenWrt
-24.10 (`ipk`) and 25.12 (`apk`) SDKs for x86/64 and armsr/armv8. Use an SDK
-matching the target firmware and configured package feeds. The supported
-runtime kernel baseline is **Linux 6.12**. Stock OpenWrt 24.10 uses 6.6, so its
-SDK output is retained for compatible custom `ipk` firmware with a 6.12+ kernel,
-not as a claim of stock 24.10 runtime support. Kernel versions alone do not
-establish that optional modules or userspace tools are present.
+25.12 (`apk`) SDKs for x86/64 and armsr/armv8. Use an SDK matching the target
+firmware and configured package feeds. The supported runtime baseline is
+OpenWrt 25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone
+do not establish that optional modules or userspace tools are present.
 
 Copy this repository into `package/luci-app-jp-ipoe` in that SDK, then run
 these commands from the SDK root:
@@ -35,40 +35,35 @@ do not add a second invocation or move the include before custom package
 hooks. Keep the literal `# call BuildPackage - OpenWrt buildroot signature`
 comment so OpenWrt's package scanner discovers the package.
 
-`postinst` installs the bundled MAP handler and refreshes LuCI/rpcd state on a
-live upgrade. The init script skips its setup teardown when `PKG_UPGRADE=1`:
-opkg's default removal hook still calls service stop during upgrades, but
-`enabled=0` users may have manually applied MAP-E and postinst will not restart
-it. This only protects subsequent upgrades after the guarded init script is
-installed: the first opkg upgrade from an older package still executes its old,
-unconditional stop hook before replacing files. Expect disruption and manually
-Apply again if Enable at Boot is off. Ordinary stop and boot behavior are
-unchanged. OpenWrt 25.12 apk uses separate upgrade hooks (no pre-deinstall on upgrade).
+`post-install` installs the bundled MAP handler and refreshes LuCI/rpcd state on a
+live install. OpenWrt 25.12 `apk` separates upgrades into `post-upgrade`
+(running `default_postinst` with `PKG_UPGRADE=1` and our `postinst-pkg`) and
+never invokes `pre-deinstall` or `stop` during an upgrade, so manually applied
+MAP-E stays up when `enabled=0`. Ordinary stop and boot behavior are unchanged.
 
-On live uninstall, `prerm` invokes `jp-ipoe-setup uninstall` directly: the procd
-`rc.common` stop wrapper does not propagate `stop_service` failure. The package-only
-action holds the setup lock, runs guarded stop, requests removal of the netifd MAP
-object, then waits up to 30s for its absence from a valid interface dump. netifd
-retains that object until protocol teardown completes; `up=false` also describes
-an in-progress teardown and is not sufficient. After waiting, the action explicitly
-cleans the owned SNAT table and verifies its absence with a readable nft dump before
-restoring the handler. Ordinary stop and the required boot sequence are unchanged.
+On live uninstall, `pre-deinstall` invokes `jp-ipoe-setup uninstall` directly:
+the procd `rc.common` stop wrapper does not propagate `stop_service` failure.
+Because `apk` runs `default_prerm` (service stop) first, the package-only action
+holds the setup lock, runs guarded stop (and handles already-stopped or absent
+interfaces), requests removal of the netifd MAP object, then waits up to 30s for
+its absence from a valid interface dump. netifd retains that object until
+protocol teardown completes; `up=false` also describes an in-progress teardown
+and is not sufficient. After waiting, the action explicitly cleans the owned
+SNAT table and verifies its absence with a readable nft dump before restoring
+the handler. Ordinary stop and the required boot sequence are unchanged.
 
-This precedes opkg's default service stop; on 25.12 apk default stop runs first,
-so the package-only action also handles already-stopped or absent interfaces.
 Timeouts/unknown state trigger best-effort SNAT cleanup and a nonzero result with
 an `ERROR:` diagnostic, not a success claim. The outer hook still restores/withdraws
 the owned handler after any failure (including lock/ownership refusal), because
-apk can purge helpers despite a failing hook. Such failure requires manual review
-of partial network/firewall state. Image-root hooks never touch host services.
-`prerm` skips opkg upgrades (apk uses separate upgrade hooks). It leaves
-foreign handlers and their backups untouched. Restoration prepares a same-directory
-temporary file before rename. If restoration fails, it preserves the backup and
-attempts to remove the owned patched handler: apk continues purging package files
-even when pre-deinstall fails. If no usable backup exists, the patched handler is
-removed; reinstall `map` to recover stock support. An unwritable filesystem can
-prevent both restoration and withdrawal and requires manual recovery. No hook
-claims to validate live tunnel behavior.
+`apk` can purge helpers despite a failing hook. Such failure requires manual review
+of partial network/firewall state. Image-root hooks never touch host services. It
+leaves foreign handlers and their backups untouched. Restoration prepares a
+same-directory temporary file before rename. If restoration fails, it preserves
+the backup and attempts to remove the owned patched handler: `apk` continues
+purging package files even when `pre-deinstall` fails. If no usable backup exists,
+the patched handler is removed; reinstall `map` to recover stock support. An
+unwritable filesystem can prevent both restoration and withdrawal and requires
+manual recovery. No hook claims to validate live tunnel behavior.
 
 Bump `PKG_VERSION` / `PKG_RELEASE` when releasing. Tags matching
 `v*` trigger a release; a manual workflow run produces a nightly prerelease.
@@ -108,9 +103,9 @@ Failure of this inspection does not fail the rest of interface status.
 
 These are cumulative **system-wide** conntrack counters, not MAP-E port
 occupancy, per-interface drops, or end-to-end packet loss. The UI labels this
-scope and clears stale fields if a refresh fails. It tolerates older backends
-without these fields. There is no background collector or additional package
-dependency; polling remains confined to the visible Status tab.
+scope and clears stale fields (displaying missing or malformed conntrack
+counters as Unavailable) if a refresh fails. There is no background collector or
+additional package dependency; polling remains confined to the visible Status tab.
 
 ### Apply, repair and boot
 
@@ -280,10 +275,11 @@ netifd's `network.interface` events via ubus. For CE address DAD it watches
 RTNLGRP_IPV6_IFADDR via rtnl. These short-lived ucode helpers subscribe before
 reading status, recheck on notifications and use a 3s safety check for missed
 events. There is no persistent listener. The shell validates the result again,
-including netifd error codes and DAD failure. When the optional uloop, ubus
-or rtnl module is missing, or the listener exits early, the existing polling
-path uses the remaining time budget. This avoids polling latency; it does not
-shorten the NGN retransmit timer or bypass DAD.
+including netifd error codes and DAD failure. If a valid wake races a state
+change, the shell rechecks for the remaining budget only. A failed helper
+does not fall back to polling: WAN6/MAP return an error, and CE setup unwinds
+with `CE_DAD_LISTENER_FAILED`. A genuine DAD deadline is distinct from an
+observer failure. Neither the NGN retransmit timer nor DAD itself is changed.
 
 ### CE address and DAD
 
@@ -297,8 +293,9 @@ so DAD there takes about 10-11s.
 The stock handler publishes the tunnel and its IPv4 default route first and only
 then adds the `<cfg>_` alias that carries the CE address, so LAN IPv4 traffic was
 blackholed for that whole window. The patched handler adds the alias just
-before `proto_send_update` and polls `ip -6 addr show to <CE>/128` for up to
-`JP_IPOE_CE_DAD_WAIT` (15s). A missing or tentative address at timeout is
+before `proto_send_update`, waits via `jp-ipoe-wait.uc` (RTNL `RTM_NEWADDR`/
+`RTM_DELADDR` on `RTNLGRP_IPV6_IFADDR`, up to `JP_IPOE_CE_DAD_WAIT`, 15s) and
+verifies `ip -6 addr show to <CE>/128`. A missing or tentative address at timeout is
 inconclusive, so the handler still publishes for compatibility. A confirmed
 `dadfailed` instead aborts MAP-E/lw4o6 before publishing any route or redirect.
 The handler takes down the alias if its creation succeeded, removes any SNAT

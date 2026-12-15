@@ -32,7 +32,7 @@
 #
 #DONT_SNAT_TO="2938 7088 10233"
 
-JP_IPOE_PATCH_VERSION="2026.12.15.2"
+JP_IPOE_PATCH_VERSION="2026.12.15.4"
 JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 # Upper bound in seconds for the CE address DAD wait. DAD lasts dad_transmits x
 # RetransTimer; NTT NGN advertises a 10s RetransTimer, so about 10-11s there.
@@ -100,10 +100,9 @@ jp_ipoe_wait_ce_address() {
 		[ "$waited" -lt "$JP_IPOE_CE_DAD_WAIT" ] || break
 		if [ "$listened" = 0 ]; then
 			listened=1
-			if jp_ipoe_wait_event dad "$addr" "$JP_IPOE_CE_DAD_WAIT"; then
-				waited="$JP_IPOE_WAITED"
-				continue
-			fi
+			jp_ipoe_wait_event dad "$addr" "$JP_IPOE_CE_DAD_WAIT" || return 3
+			waited="$JP_IPOE_WAITED"
+			continue
 		fi
 		sleep 1
 		waited=$((waited + 1))
@@ -118,15 +117,13 @@ proto_map_setup() {
 	local link="map-$cfg"
 	local portsets snat_ip ce_addr alias_added=0 dad_rc=0
 
-	local maptype type legacymap mtu ttl tunlink zone encaplimit
+	local maptype legacymap mtu ttl tunlink zone encaplimit
 	local rule ipaddr ip4prefixlen ip6prefix ip6prefixlen peeraddr ealen psidlen psid offset
-	json_get_vars maptype type legacymap mtu ttl tunlink zone encaplimit
+	json_get_vars maptype legacymap mtu ttl tunlink zone encaplimit
 	json_get_vars rule ipaddr ip4prefixlen ip6prefix ip6prefixlen peeraddr ealen psidlen psid offset
 
 	[ "$zone" = "-" ] && zone=""
 
-	# Compatibility with older config: use $type if $maptype is missing
-	[ -z "$maptype" ] && maptype="$type"
 	[ -z "$maptype" ] && maptype="map-e"
 	[ -z "$ip4prefixlen" ] && ip4prefixlen=32
 
@@ -280,7 +277,7 @@ proto_map_setup() {
 		ce_addr="$(eval "echo \$RULE_${k}_IPV6ADDR")"
 		jp_ipoe_add_ce_alias "$cfg" "$(eval "echo \$RULE_${k}_PD6IFACE")" "$ce_addr" && alias_added=1
 		jp_ipoe_wait_ce_address "$ce_addr" || dad_rc=$?
-		if [ "$dad_rc" = 2 ]; then
+		if [ "$dad_rc" -ge 2 ]; then
 			# No update has been sent: undo only the side effects of this setup.
 			if [ "$alias_added" = 1 ]; then
 				ifdown "${cfg}_" || echo "Failed to remove CE alias ${cfg}_" >&2
@@ -289,7 +286,11 @@ proto_map_setup() {
 				jp_ipoe_run_helper teardown "$cfg" || echo "Failed to remove SNAT for $cfg" >&2
 			fi
 			rm -f "/tmp/map-$cfg.rules"
-			proto_notify_error "$cfg" "CE_DAD_FAILED"
+			if [ "$dad_rc" = 2 ]; then
+				proto_notify_error "$cfg" "CE_DAD_FAILED"
+			else
+				proto_notify_error "$cfg" "CE_DAD_LISTENER_FAILED"
+			fi
 			proto_block_restart "$cfg"
 			return 1
 		fi
@@ -302,9 +303,8 @@ proto_map_teardown() {
 	local cfg="$1"
 	local link="map-$cfg"
 
-	json_get_vars maptype type
+	json_get_vars maptype
 
-	[ -z "$maptype" ] && maptype="$type"
 	[ -z "$maptype" ] && maptype="map-e"
 
 	case "$maptype" in

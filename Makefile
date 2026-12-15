@@ -6,7 +6,7 @@ PKG_RELEASE:=1
 
 LUCI_TITLE:=LuCI support for JP IPoE MAP-E (OCN Virtual Connect / v6plus)
 LUCI_DESCRIPTION:=Configure Japan NTT MAP-E connections for OCN Virtual Connect and v6plus, with automatic parameter detection, status monitoring, and locally checked port forwarding.
-LUCI_DEPENDS:=+map +conntrack
+LUCI_DEPENDS:=+map +conntrack +ucode +ucode-mod-uloop +ucode-mod-ubus +ucode-mod-rtnl
 LUCI_PKGARCH:=all
 
 define Package/$(PKG_NAME)/postinst
@@ -25,8 +25,6 @@ endef
 
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
-[ "$$PKG_UPGRADE" = "1" ] && exit 0
-[ "$$1" = "upgrade" ] && exit 0
 INSTALLER="$${IPKG_INSTROOT:-}/usr/libexec/jp-ipoe-install-map"
 [ -f "$$INSTALLER" ] || exit 0
 rc=0

@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # jp-ipoe-setup - OCN Virtual Connect / v6plus (MAP-E) auto-configuration script
-# For OpenWrt 22.03+ (fw4/nftables)
+# For OpenWrt 25.12+ / SNAPSHOT (apk, fw4/nftables, ucode)
 #
 # Usage:
 #   jp-ipoe-setup start   - Apply only when configuration/local readiness differs
@@ -210,10 +210,12 @@ wait_for_ipv6() {
 		[ "$elapsed" -lt "$timeout" ] || break
 		if [ "$listened" = 0 ]; then
 			listened=1
-			if jp_ipoe_wait_event wan6 "$iface" "$timeout"; then
-				elapsed="$JP_IPOE_WAITED"
-				continue
-			fi
+			jp_ipoe_wait_event wan6 "$iface" "$timeout" || {
+				log_err "WAN6 event listener failed on $iface"
+				return 1
+			}
+			elapsed="$JP_IPOE_WAITED"
+			continue
 		fi
 		sleep "$WAN6_IPV6_POLL_INTERVAL"
 		elapsed=$((elapsed + WAN6_IPV6_POLL_INTERVAL))
@@ -1143,10 +1145,12 @@ wait_for_mape_up() {
 		[ "$elapsed" -lt "$MAPE_UP_WAIT_TIMEOUT" ] || break
 		if [ "$listened" = 0 ]; then
 			listened=1
-			if jp_ipoe_wait_event map "$iface" "$MAPE_UP_WAIT_TIMEOUT"; then
-				elapsed="$JP_IPOE_WAITED"
-				continue
-			fi
+			jp_ipoe_wait_event map "$iface" "$MAPE_UP_WAIT_TIMEOUT" || {
+				log_err "MAP-E event listener failed on $iface"
+				return 1
+			}
+			elapsed="$JP_IPOE_WAITED"
+			continue
 		fi
 		sleep "$IFACE_STATE_POLL_INTERVAL"
 		elapsed=$((elapsed + IFACE_STATE_POLL_INTERVAL))
@@ -1228,7 +1232,7 @@ wan6_profile_matches() {
 		option_matches "network.$WAN6_IFACE.reqprefix" auto || return 1
 	assignment="$(uci -q get network."$WAN6_IFACE".ip6assign)"
 	if [ "$DHCPV6_RELAY" = 1 ]; then
-		[ "$assignment" != 64 ] || [ "$1" = boot ] || return 1
+		[ "$assignment" != 64 ] || return 1
 	else
 		[ "$assignment" = 64 ] || return 1
 	fi
@@ -1514,7 +1518,7 @@ cmd_stop() {
 	local keep=""
 	if [ "$1" = boot ] && [ "$DHCPV6_RELAY" = 1 ] &&
 	   option_matches dhcp.lan.ra relay && option_matches dhcp.lan.dhcpv6 relay &&
-	   wan6_profile_matches boot; then
+	   wan6_profile_matches; then
 		keep="keep-prefix"
 		JP_IPOE_BOOT_WAN6="$WAN6_IFACE"
 	fi
@@ -1605,11 +1609,6 @@ cmd_boot() {
 
 boot_restart_and_start() {
 	local pppoe_sections
-	# Migrate the old relay assignment before the mandatory restart, not
-	# with an extra ifup immediately afterwards.
-	if [ -n "$JP_IPOE_BOOT_WAN6" ] && option_matches "network.$WAN6_IFACE.ip6assign" 64; then
-		configure_wan6_assignment "$WAN6_IFACE" && uci commit network || return 1
-	fi
 	pppoe_sections="$(find_wan_pppoe_sections)" || return 1
 	if [ -n "$pppoe_sections" ]; then
 		stop_pppoe_fallback_interfaces "$pppoe_sections" || return 1

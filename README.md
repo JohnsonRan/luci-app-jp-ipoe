@@ -14,7 +14,7 @@ access to devices on your LAN.
 
 ## Requirements
 
-- OpenWrt with **Linux 6.12 or newer**, fw4/nftables and LuCI.
+- OpenWrt 25.12+ or SNAPSHOT (`apk`, **Linux 6.12 or newer**, fw4/nftables, ucode and LuCI).
 - A compatible shared-IPv4 MAP-E service. Automatic parameter lookup includes
   **OCN Virtual Connect** and **v6プラス (JPNE)** rule data.
 
@@ -25,47 +25,16 @@ connections are not supported.**
 
 ## Install
 
-1. Download the main `luci-app-jp-ipoe` package from
-   [Releases](https://github.com/JohnsonRan/luci-app-jp-ipoe/releases).
-   Branch-build artifacts are also available under
-   [Actions](https://github.com/JohnsonRan/luci-app-jp-ipoe/actions/workflows/build-packages.yml).
-   Match your OpenWrt release and package format: builds cover **24.10 (`ipk`)
-   and 25.12 (`apk`)**, for x86/64 and arm64. For other firmware, use a
-   [matching SDK build](docs/development.md#build-packages).
-   **Stock 24.10 uses Linux 6.6 and is below the supported kernel baseline**;
-   the `ipk` build is for compatible custom firmware with Linux 6.12 or newer.
-2. Install using LuCI's package manager, or upload the file to `/tmp` and use
-   one of the SSH examples below. Rename the uploaded file to the example's
-   filename first.
-3. Refresh LuCI, then open **Network → JP IPoE**. Configuration, Status and
-   Port Forwarding are tabs on the same page.
+Build this app into the firmware image. Copy the repository into
+`package/luci-app-jp-ipoe` in the OpenWrt source tree and select
+`CONFIG_PACKAGE_luci-app-jp-ipoe=y`. Run `make defconfig` before building.
+The package selects `map`, `conntrack`, `ucode` and the `uloop`, `ubus`
+and `rtnl` ucode modules. They are required, not optional runtime extras.
 
-For compatible `ipk` firmware with Linux 6.12 or newer:
-
-```sh
-opkg update
-opkg install /tmp/luci-app-jp-ipoe.ipk
-```
-
-For OpenWrt 25.12:
-
-```sh
-apk update
-apk add --allow-untrusted /tmp/luci-app-jp-ipoe.apk
-```
-
-Use `--allow-untrusted` only for an unsigned package you trust. The package
-manager installs `map` and `conntrack` dependencies; working access to your
-firmware's package repositories is needed.
-
-Installation also replaces `/lib/netifd/proto/map.sh` with the bundled MAP
-handler. An existing unpatched handler is backed up as `map.sh.orig`.
-
-**First upgrade from an older 24.10 ipk:** the previously installed removal
-script can still stop MAP-E before the new files arrive. Keep local LAN access;
-if **Enable at Boot** is off, manually Apply again after upgrading. Upgrade
-preservation only applies to subsequent upgrades once the guarded init script
-is installed. OpenWrt 25.12 apk uses separate upgrade hooks.
+The image includes the patched `/lib/netifd/proto/map.sh`. Keep a local
+backup and LAN access when changing firmware. After boot, open **Network →
+JP IPoE**. See [development notes](docs/development.md#build-packages)
+for SDK builds.
 
 ## First setup
 

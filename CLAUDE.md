@@ -4,10 +4,10 @@ Engineering constraints for coding agents. User-facing docs live in [README.md](
 
 ## What this is
 
-OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6plus). No binary: shell scripts, a patched netifd `map.sh`, a LuCI view and UCI config. `root/` is copied verbatim to the device; `htdocs/` is LuCI JS. Runtime baseline: Linux 6.12, BusyBox ash.
+OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6plus). No binary: shell scripts, a patched netifd `map.sh`, a LuCI view and UCI config. `root/` is copied verbatim to the device; `htdocs/` is LuCI JS. Runtime baseline: OpenWrt 25.12+ / SNAPSHOT (`apk`, Linux 6.12+, fw4/nftables, BusyBox ash). Firmware builds must include ucode and its uloop, ubus and rtnl modules; event waits do not support missing dependencies.
 
 - Tests: `node tests/port-forwarding.cjs` (mocked OpenWrt, needs POSIX sh/awk). Real correctness still needs an OpenWrt device on a live NTT line.
-- Build only inside the OpenWrt SDK (`luci.mk`). Keep the `luci.mk` include after the custom postinst/prerm hooks, do not call `BuildPackage` again, and keep the literal `# call BuildPackage - OpenWrt buildroot signature` comment (scan.mk needs it). CI: `.github/workflows/build-packages.yml` (24.10 ipk, 25.12 apk). Bump `PKG_VERSION`/`PKG_RELEASE` for releases.
+- Build only inside the OpenWrt SDK (`luci.mk`). Keep the `luci.mk` include after the custom postinst/prerm hooks, do not call `BuildPackage` again, and keep the literal `# call BuildPackage - OpenWrt buildroot signature` comment (scan.mk needs it). CI: `.github/workflows/build-packages.yml` (25.12 apk). Bump `PKG_VERSION`/`PKG_RELEASE` for releases.
 
 ## Layout
 
@@ -50,10 +50,9 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 
 **Patched `map.sh`**
 - Keep the `JP_IPOE_PATCH_VERSION=` marker; install/restore depend on it.
-- MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
+- MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Listener failure is not timeout: unwind and report `CE_DAD_LISTENER_FAILED`. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
 - Live prerm calls locked `uninstall` directly, not init stop (rc.common masks errors). After guarded stop, remove the netifd MAP object and wait for its disappearance from a valid dump; `up=false` alone is not teardown completion. Clean/check the owned SNAT table before restoring the handler. Keep this package-only barrier out of normal stop/boot.
 - Even if uninstall cleanup fails, prerm restores the stock backup atomically or withdraws the owned handler, because apk can purge helpers anyway; report partial state and return failure. Image-root hooks must not stop host services. Never touch foreign handlers or backups.
-- Package upgrades (`PKG_UPGRADE=1`) must not tear down manually applied MAP-E when Enable at Boot is off. This exception belongs in the init stop hook, not `cmd_stop` or `cmd_boot`.
 
 **SNAT**
 - Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment. Weight the rotation by port count (`mod RANGETOTAL`, one interleaved slot per port); an even per-pool rotation overloads the one-port fragments that reservations leave behind.

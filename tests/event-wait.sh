@@ -36,11 +36,11 @@ for _ in $(seq 50); do
 	ubus -s "$d/bus" list network.interface.test >/dev/null 2>&1 && break
 	sleep .02
 done
-[ "$(ucode "$d/wait.uc" map test 1 "$d/bus")" = timeout ]
+[ "$(ucode "$d/wait.uc" map test 1 "$d/bus")" -eq 1 ]
 (sleep .2; ubus -s "$d/bus" call network.interface.test ready >/dev/null) & change=$!
-[ "$(ucode "$d/wait.uc" map test 2 "$d/bus")" = wake ]
+[ "$(ucode "$d/wait.uc" map test 2 "$d/bus")" -lt 2 ]
 wait "$change"
-[ "$(ucode "$d/wait.uc" wan6 test 2 "$d/bus")" = wake ]
+[ "$(ucode "$d/wait.uc" wan6 test 2 "$d/bus")" -lt 2 ]
 echo 'PASS: private ubus timeout, event and already-ready interface'
 
 # No interface creation outside the isolated namespaces.
@@ -58,7 +58,7 @@ nsenter -t "$peer" -n ip link set wan1 up
 nsenter -t "$peer" -n ip -6 addr add 2001:db8::2/128 dev wan1 nodad
 for addr in 2001:db8::1 2001:db8::2; do
 	(sleep .2; ip -6 addr add "$addr/128" dev wan0) & change=$!
-	[ "$(ucode "$1" dad "$addr" 5)" = wake ]
+	[ "$(ucode "$1" dad "$addr" 5)" -lt 5 ]
 	wait "$change"
 	state="$(ip -6 addr show dev wan0 to "$addr/128")"
 	case "$addr:$state" in

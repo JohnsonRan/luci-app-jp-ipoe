@@ -34,14 +34,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - openwrt: "24.10"
-            target: x86/64
-            target_label: x86-64
-            package_ext: ipk
-          - openwrt: "24.10"
-            target: armsr/armv8
-            target_label: arm64
-            package_ext: ipk
           - openwrt: "25.12"
             target: x86/64
             target_label: x86-64
@@ -188,5 +180,4 @@ jobs:
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
           make_latest: ${{ startsWith(github.ref, 'refs/tags/') }}
           files: |
-            release-assets/**/*.ipk
             release-assets/**/*.apk

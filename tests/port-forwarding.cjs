@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jp-forward-')).replace(/\\/g, '/');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const stripSources = s => s.replace(/^\. .*$/gm, '');
-const library = stripSources(read('root/usr/share/jp-ipoe/config.sh')).replace('/usr/libexec/jp-ipoe-wait.uc', tmp + '/no-event-helper') + '\n' +
+const library = stripSources(read('root/usr/share/jp-ipoe/config.sh')) + '\n' +
   stripSources(read('root/usr/share/jp-ipoe/forward.sh')).replaceAll('/proc/net/', tmp + '/proc/');
 const command = stripSources(read('root/usr/libexec/jp-ipoe-forward')).split('\njp_ipoe_config_load\ncase ')[0]
   .replaceAll('/proc/sys/kernel/random/uuid', tmp + '/uuid');
@@ -46,7 +46,7 @@ json_close_array() { :; }
 json_close_object() { echo end; }
 json_dump() { :; }
 ubus() { case "$*" in *"status"*) echo '{"up":true,"data":{"firewall":[]}}';; *) return 0;; esac; }
-ucode() { [ -z "$MOCK_JSON_FAIL" ] || return 1; node "$TEST_TMP/ucode-mock.cjs" "$@"; }
+ucode() { if [ "$1" = /usr/libexec/jp-ipoe-wait.uc ]; then echo 0; return; fi; [ -z "$MOCK_JSON_FAIL" ] || return 1; node "$TEST_TMP/ucode-mock.cjs" "$@"; }
 jsonfilter() {
  [ -z "$MOCK_JSON_FAIL" ] || return 1
  awk -v pat="$2" '
@@ -406,6 +406,12 @@ ERROR=; BLOCKED=; DOWN=; REMOVED=
 proto_map_setup wan6mape wan6mape || fail timeout-rejected
 [ "$PUBLISHED" = 1 ] && [ -z "$ERROR$BLOCKED$DOWN$REMOVED" ] || fail timeout-cleanup
 
+PUBLISHED=
+ucode() { return 1; }
+proto_map_setup wan6mape wan6mape && fail published-after-listener-failure
+[ "$ERROR/$BLOCKED" = "wan6mape:CE_DAD_LISTENER_FAILED/wan6mape" ] || fail listener-error
+[ "$REMOVED/$DOWN" = "wan6mape/wan6mape_" ] && [ -z "$PUBLISHED" ] || fail listener-cleanup
+REMOVED=; DOWN=
 # No helper on a full-IPv4 map; a rejected alias may belong to another setup.
 STATE=dadfailed; PUBLISHED=; INSTALLED=
 ubus() { return 1; }
@@ -751,6 +757,24 @@ jp_ipoe_wait_ce_address 2001:db8::1 >/dev/null && fail spurious-wake
 [ "$CALLS/$SLEPT" = 1/3 ] || fail "DAD budget $CALLS/$SLEPT"
 exit 0
 `, setup + '\nINCLUDE_ONLY=1\n' + protocol);
+
+  const deps = read('Makefile').match(/^LUCI_DEPENDS:=(.*)$/m)[1].trim().split(/\s+/);
+  for (const dep of ['ucode', 'ucode-mod-uloop', 'ucode-mod-ubus', 'ucode-mod-rtnl'])
+    assert(deps.includes('+' + dep), 'missing required event dependency: ' + dep);
+  run('event helper errors are not converted to timeouts or silent polling', `
+ucode() { return 1; }
+sleep() { fail unexpected-poll; }
+network_get_subnet6() { return 1; }
+network_is_up() { return 1; }
+ubus() { echo '{}'; }
+wait_for_ipv6 access6 5 2>"$TEST_TMP/listener-err" && fail accepted-wan6
+grep -q 'WAN6 event listener failed' "$TEST_TMP/listener-err" || fail missing-wan6-error
+wait_for_mape_up map6 2>"$TEST_TMP/listener-err" && fail accepted-map
+grep -q 'MAP-E event listener failed' "$TEST_TMP/listener-err" || fail missing-map-error
+ucode() { echo invalid; }
+jp_ipoe_wait_event dad ::1 5 && fail invalid-response
+exit 0
+`, setup);
 
   const hotplug = read('root/etc/hotplug.d/iface/95-jp-ipoe')
     .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd')
@@ -1218,7 +1242,6 @@ DB_network_access6_device=eth0
 DB_network_access6_reqaddress=try
 DB_network_access6_reqprefix=auto
 DB_network_access6_clientid=00030001001122334455
-DB_network_access6_ip6assign=64
 DB_network_access6_ip6prefix=2001:db8:10:0::/64
 LIVE=2001:db8:10::42
 INSTALLED=2001:db8:10::/64
@@ -1265,6 +1288,10 @@ cmd_boot && fail unverified-changed-prefix
 [ -z "$DB_network_access6_ip6prefix" ] || fail stale-after-reload
 STALE=0
 
+DB_network_access6_ip6assign=64; ORDER=''
+cmd_boot || fail stale-relay-ip6assign
+[ -z "$DB_network_access6_ip6assign" ] || fail kept-stale-ip6assign
+[ "$ORDER" = ' stop pppoe restart ifup wait ifup wait' ] || fail "wrong-ip6assign-rebuild:$ORDER"
 DB_network_access6_clientid=wrong; ORDER=''
 cmd_boot || fail changed-duid
 [ "$DB_network_access6_clientid" = 00030001001122334455 ] || fail stale-duid
@@ -1859,20 +1886,18 @@ jp_forward6_installed jp_ipoe6_saved; [ "$?" = 2 ] || fail unknown
     const r = cp.spawnSync('sh', ['-n', p], { cwd: root, encoding: 'utf8' });
     assert.equal(r.status, 0, p + '\n' + r.stderr);
   }
-  run('init lifecycle: upgrade preserves manual MAP-E; ordinary stop and boot still execute', `
+  run('init lifecycle: start, stop and boot pass expected procd flags', `
 for DB_jp_ipoe_config_enabled in 0 1; do
- PKG_UPGRADE=1; CALLS=''
- stop_service || fail upgrade-stop
- [ -z "$CALLS" ] || fail upgrade-tore-down-config
- start_service || fail upgrade-start
- if [ "$DB_jp_ipoe_config_enabled" = 1 ]; then
-  [ "$CALLS" = 'start' ] || fail enabled-upgrade-did-not-start
- else
-  [ -z "$CALLS" ] || fail disabled-upgrade-started
- fi
- PKG_UPGRADE=''; CALLS=''
+ CALLS=''
  stop_service || fail ordinary-stop
  [ "$CALLS" = stop ] || fail ordinary-stop-skipped
+ CALLS=''
+ start_service || fail ordinary-start
+ if [ "$DB_jp_ipoe_config_enabled" = 1 ]; then
+  [ "$CALLS" = 'start' ] || fail enabled-start-did-not-start
+ else
+  [ -z "$CALLS" ] || fail disabled-start-started
+ fi
  CALLS=''
  boot || fail boot
  if [ "$DB_jp_ipoe_config_enabled" = 1 ]; then
@@ -1921,7 +1946,7 @@ start() { start_service "$@"; }
 LOCK_DIR="$TEST_TMP/uninstall-lock"; LOCK_WAIT_TIMEOUT=0; UNINSTALL_WAIT_TIMEOUT=2
 cmd_stop() { echo stop >> "$TEST_TMP/remove-order"; MAPE_IFACE=ip4map; return "$STOP_RC"; }
 setup_hook() { case "$1" in stop) cmd_stop;; uninstall) run_locked cmd_uninstall;; *) fail wrong-action;; esac; }
-# OpenWrt 24.10/25.12 rc.common procd stop semantics: later commands mask the
+# OpenWrt 25.12/SNAPSHOT rc.common procd stop semantics: later commands mask the
 # stop_service exit. Keep the real init stop_service above, not a return-code proxy.
 procd_lock() { :; }; procd_kill() { :; }
 rc_common_stop() {
@@ -2007,25 +2032,15 @@ for scenario in delayed absent stop_fail timeout bad_dump dump_fail parser_fail 
  if [ "$scenario" = lock_fail ]; then rm -rf "$LOCK_DIR"; else [ ! -d "$LOCK_DIR" ] || fail leaked-lock; fi
 done
 RESTORE_RC=0
-for mode in upgrade_env upgrade_arg image; do
- : > "$TEST_TMP/remove-order"
- (
-  case "$mode" in
-   upgrade_env) PKG_UPGRADE=1;;
-   upgrade_arg) set -- upgrade;;
-   image) IPKG_INSTROOT=/image-root;;
-  esac
-  ${livePrerm}
- ) || fail "$mode"
- if [ "$mode" = image ]; then
-  [ "$(tr '\\n' ' ' < "$TEST_TMP/remove-order")" = 'restore ' ] || fail image-stopped-host
- else
-  [ ! -s "$TEST_TMP/remove-order" ] || fail upgrade-mutated
- fi
-done
+: > "$TEST_TMP/remove-order"
+(
+ IPKG_INSTROOT=/image-root
+ ${livePrerm}
+) || fail image
+[ "$(tr '\\n' ' ' < "$TEST_TMP/remove-order")" = 'restore ' ] || fail image-stopped-host
 `, uninstallSetup + '\n' + initForUninstall);
 
-  run('package hooks: install creates backup, upgrade preserves state, failure propagates', `
+  run('package hooks: install creates backup, postinst upgrade updates handler, failure propagates', `
 MDIR="$TEST_TMP/pkg_test1"
 mkdir -p "$MDIR/lib/netifd/proto" "$MDIR/usr/share/jp-ipoe" "$MDIR/usr/libexec" "$MDIR/bin"
 cp root/usr/libexec/jp-ipoe-install-map "$MDIR/usr/libexec/"
@@ -2037,13 +2052,6 @@ chmod +x "$MDIR/lib/netifd/proto/map.sh"
 IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/postinst.sh" || fail install
 grep -q "JP_IPOE_PATCH_VERSION=" "$MDIR/lib/netifd/proto/map.sh" || fail install_patch
 grep -q "stock original" "$MDIR/lib/netifd/proto/map.sh.orig" || fail install_backup
-
-IPKG_INSTROOT="$MDIR" PKG_UPGRADE=1 sh "$TEST_TMP/prerm.sh" || fail upgrade_env
-grep -q "JP_IPOE_PATCH_VERSION=" "$MDIR/lib/netifd/proto/map.sh" || fail upgrade_reverted
-
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" upgrade 1.6.0 || fail upgrade_arg
-grep -q "JP_IPOE_PATCH_VERSION=" "$MDIR/lib/netifd/proto/map.sh" || fail upgrade_arg_reverted
-[ -f "$MDIR/lib/netifd/proto/map.sh.orig" ] || fail upgrade_backup_missing
 
 printf '#!/bin/sh\\nJP_IPOE_PATCH_VERSION=9999.01\\n' > "$MDIR/usr/share/jp-ipoe/map.sh"
 IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/postinst.sh" || fail upgrade_postinst
@@ -2351,7 +2359,7 @@ done
   assert.equal(dropField.get({ conntrack: { drop: 0 } }).text, '0');
   statusReply = { code: 0, stdout: '{"mape_state":"up"}' };
   await view.updateStatus();
-  assert.equal(elements['s-mape-state'].textContent, 'up', 'older backends still show interface status');
+  assert.equal(elements['s-mape-state'].textContent, 'up', 'missing conntrack still shows interface status');
   assert.equal(elements['s-ct-drop'].textContent, 'Unavailable');
   assert.equal(rangeValue.textContent, '-', 'missing ranges must clear the previous allocation');
   assert.equal(rangeSummary.textContent, 'Unavailable');
