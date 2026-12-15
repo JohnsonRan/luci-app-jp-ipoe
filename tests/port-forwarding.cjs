@@ -345,7 +345,7 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
   const protocol = read('root/usr/share/jp-ipoe/map.sh')
     .replace(/^\. \/usr\/share\/jp-ipoe\/forward\.sh$/m, '')
     .replaceAll('/tmp/map-', tmp + '/map-');
-  const integration = run('full protocol: commit reserved SNAT before dynamic redirect and update', `
+  const protocolMocks = `
 json_get_vars() { local v; for v in "$@"; do case "$v" in
  maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
 mapcalc() { echo 'RULE_BMR=1 RULE_COUNT=1 RULE_1_IPV4ADDR=203.0.113.1 RULE_1_IPV6ADDR=2001:db8::1 RULE_1_BR=2001:db8::2 RULE_1_PD6IFACE=wan6 RULE_1_PORTSETS="1000-1005"'; }
@@ -361,6 +361,8 @@ sleep() { echo SLEPT; }
 jp_forward_busy() { JP_FORWARD_BUSY=''; }
 nft() { cat > "$TEST_TMP/protocol-nft"; echo SNAT_COMMIT; }
 jp_ipoe_run_helper() { shift; apply_rules "$@"; }
+`;
+  const integration = run('full protocol: commit reserved SNAT before dynamic redirect and update', protocolMocks + `
 echo SUCCESS
 proto_map_setup wan6mape wan6mape
 echo NFT_FAILURE
@@ -379,6 +381,40 @@ proto_map_setup wan6mape wan6mape
   assert.equal(integration.split(alias).length - 1, 1, integration);
   assert(integration.indexOf(alias) < integration.indexOf('PUBLISHED'));
   assert.doesNotMatch(integration, /SLEPT/);
+
+  run('CE DAD conflict unwinds only this setup; timeout still publishes', protocolMocks + `
+proto_send_update() { PUBLISHED=1; }
+proto_notify_error() { ERROR="$1:$2"; }
+proto_block_restart() { BLOCKED="$1"; }
+ifdown() { DOWN="$1"; }
+jp_ipoe_run_helper() {
+ case "$1" in
+  setup) INSTALLED="$2";;
+  teardown) REMOVED="$2";;
+  *) fail unexpected-helper;;
+ esac
+}
+jp_ipoe_ce_address_state() { echo "$STATE"; }
+STATE=dadfailed
+proto_map_setup wan6mape wan6mape && fail accepted-duplicate
+[ "$INSTALLED/$REMOVED/$DOWN" = "wan6mape/wan6mape/wan6mape_" ] || fail missing-cleanup
+[ "$ERROR/$BLOCKED" = "wan6mape:CE_DAD_FAILED/wan6mape" ] || fail missing-error
+[ -z "$PUBLISHED" ] && [ ! -e "$TEST_TMP/map-wan6mape.rules" ] || fail leaked-state
+
+STATE=tentative; JP_IPOE_CE_DAD_WAIT=1
+ERROR=; BLOCKED=; DOWN=; REMOVED=
+proto_map_setup wan6mape wan6mape || fail timeout-rejected
+[ "$PUBLISHED" = 1 ] && [ -z "$ERROR$BLOCKED$DOWN$REMOVED" ] || fail timeout-cleanup
+
+# No helper on a full-IPv4 map; a rejected alias may belong to another setup.
+STATE=dadfailed; PUBLISHED=; INSTALLED=
+ubus() { return 1; }
+mapcalc() { echo 'RULE_BMR=1 RULE_COUNT=1 RULE_1_IPV4ADDR=203.0.113.1 RULE_1_IPV6ADDR=2001:db8::1 RULE_1_BR=2001:db8::2 RULE_1_PD6IFACE=wan6 RULE_1_PORTSETS=""'; }
+proto_map_setup wan6mape wan6mape && fail accepted-duplicate-no-ports
+[ -z "$INSTALLED$REMOVED$DOWN$PUBLISHED" ] || fail foreign-cleanup
+[ "$ERROR" = "wan6mape:CE_DAD_FAILED" ] || fail missing-full-map-error
+exit 0
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   run('CE address state parsing and DAD wait bound', `
 ip() { [ "$*" = '-6 addr show to 2001:db8::1/128' ] || return 1; [ -z "$IP_OUT" ] || printf '%s\\n' "$IP_OUT"; }
@@ -404,9 +440,10 @@ jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" || fail not-ready
 [ "$SLEEPS" = 3 ] && [ ! -s "$TEST_TMP/ce-wait" ] || fail "ready after $SLEEPS sleeps"
 jp_ipoe_ce_address_state() { echo dadfailed; }
 SLEEPS=0
-jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" && fail dadfailed-ready
+jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait"
+[ "$?" = 2 ] || fail dadfailed-status
 [ "$SLEEPS" = 0 ] || fail "waited on dadfailed $SLEEPS"
-grep -q 'is dadfailed after 0s; publishing MAP-E anyway' "$TEST_TMP/ce-wait" || fail dadfailed-message
+grep -q 'failed DAD; refusing to publish' "$TEST_TMP/ce-wait" || fail dadfailed-message
 jp_ipoe_ce_address_state() { echo tentative; }
 JP_IPOE_CE_DAD_WAIT=3; SLEEPS=0
 jp_ipoe_wait_ce_address 2001:db8::1 > "$TEST_TMP/ce-wait" && fail timeout-ready
@@ -426,6 +463,17 @@ apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' || fail appl
   assert.equal((batch.match(/snat ip to 203\.0\.113\.1 : 2000-2001/g) || []).length, 3);
   assert.doesNotMatch(batch, / : 100[01](?:,| |\n)/);
   assert.doesNotMatch(batch, /jhash|snat ip to [^\n]+ : (?:tcp|udp) sport/);
+
+  run('SNAT rejects incomplete rotations before submitting any nft transaction', `
+nft() { touch "$TEST_TMP/nft-called"; cat >/dev/null; }
+sort() { head -n 1; return 1; }
+apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' && fail truncated
+# Also reject a short stream with a successful exit, not just a failed sort.
+sort() { head -n 1; }
+apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' && fail short
+[ ! -e "$TEST_TMP/nft-called" ] || fail "submitted a sparse vmap"
+exit 0
+`, nft);
 
   run('SNAT grouping splits reservations, normalizes overlaps, handles singleton and bounds', `
 DONT_SNAT_TO='1001 1003'
@@ -798,6 +846,12 @@ apply_network_config() { :; }; apply_firewall_config() { :; }; apply_dhcp_config
 rollback_failed_start() { ROLLED_BACK=1; }
 run_start_pipeline && fail ignored-bringup
 [ "$ROLLED_BACK" = 1 ] || fail missing-rollback
+ROLLED_BACK=; network_is_up() { return 1; }
+ubus() { echo '{"up":false,"errors":[{"subsystem":"map","code":"CE_DAD_FAILED"}]}'; }
+fw4() { fail reload-after-dad-failure; }
+run_start_pipeline 2> "$TEST_TMP/bringup-err" && fail ignored-dad-failure
+[ "$ROLLED_BACK" = 1 ] || fail missing-dad-rollback
+grep -q 'failed: CE_DAD_FAILED' "$TEST_TMP/bringup-err" || fail missing-dad-code
 `, setup.replaceAll('/etc/init.d/odhcpd', 'odhcpd_mock'));
 
   run('failed partial MAP creation is removed, and next start succeeds without foreign writes', `

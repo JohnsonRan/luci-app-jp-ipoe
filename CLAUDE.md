@@ -50,7 +50,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 
 **Patched `map.sh`**
 - Keep the `JP_IPOE_PATCH_VERSION=` marker; install/restore depend on it.
-- MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`, after every failure return. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
+- MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
 - Live prerm calls locked `uninstall` directly, not init stop (rc.common masks errors). After guarded stop, remove the netifd MAP object and wait for its disappearance from a valid dump; `up=false` alone is not teardown completion. Clean/check the owned SNAT table before restoring the handler. Keep this package-only barrier out of normal stop/boot.
 - Even if uninstall cleanup fails, prerm restores the stock backup atomically or withdraws the owned handler, because apk can purge helpers anyway; report partial state and return failure. Image-root hooks must not stop host services. Never touch foreign handlers or backups.
 - Package upgrades (`PKG_UPGRADE=1`) must not tear down manually applied MAP-E when Enable at Boot is off. This exception belongs in the init stop hook, not `cmd_stop` or `cmd_boot`.

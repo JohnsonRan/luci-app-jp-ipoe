@@ -50,13 +50,21 @@ build_ranges() {
 	# second flow to the same destination then found its only port taken and
 	# was dropped (conntrack insert_failed). List each pool once per port, at
 	# the evenly spaced positions (2k+1)/(2*size), and sort: every port takes
-	# an equal share and consecutive flows still land in different pools.
+	# an equal share. Unequal weights can still give a pool adjacent slots.
 	# Fixed-width keys sort as text; no reliance on sort -n for 13 digits.
 	RANGETOTAL="$(printf '%s\n' $RANGES | awk -F- '{ t += $2 - $1 + 1 } END { print t }')" || return 1
 	RANGEMAP="$(printf '%s\n' $RANGES | awk -F- '{
 			w = $2 - $1 + 1
 			for (k = 0; k < w; k++) printf "%013.0f %d\n", int((2 * k + 1) * 1000000000 / (2 * w)) * 10000 + NR - 1, NR - 1
-		}' | LC_ALL=C sort | awk '{ printf "%s%d : jump pool_%d", (NR > 1 ? ", " : ""), NR - 1, $2 }')" || return 1
+		}' | LC_ALL=C sort | awk -v total="$RANGETOTAL" '
+			{ printf "%s%d : jump pool_%d", (NR > 1 ? ", " : ""), NR - 1, $2 }
+			# nft accepts sparse vmaps. Reject truncated pipeline output before
+			# replacing the live table, even without shell pipefail.
+			END { if (NR != total) exit 1 }
+		')" || {
+		echo "ERROR: Could not build a complete MAP-E SNAT rotation." >&2
+		return 1
+	}
 }
 
 apply_rules() {

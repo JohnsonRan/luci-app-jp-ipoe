@@ -247,13 +247,16 @@ so DAD there takes about 10-11s.
 The stock handler publishes the tunnel and its IPv4 default route first and only
 then adds the `<cfg>_` alias that carries the CE address, so LAN IPv4 traffic was
 blackholed for that whole window. The patched handler adds the alias just
-before `proto_send_update` (after every failure return, so a failed setup never
-leaves it behind), polls `ip -6 addr show to <CE>/128` until the address is
-neither missing nor `tentative`, and then publishes. The wait is bounded by
-`JP_IPOE_CE_DAD_WAIT` (15s); on timeout or `dadfailed` it publishes anyway, as
-stock does. `MAPE_UP_WAIT_TIMEOUT` leaves room for this wait. The alias JSON is
-built in a subshell because `json_init` would otherwise wipe the pending
-`proto_init_update` message.
+before `proto_send_update` and polls `ip -6 addr show to <CE>/128` for up to
+`JP_IPOE_CE_DAD_WAIT` (15s). A missing or tentative address at timeout is
+inconclusive, so the handler still publishes for compatibility. A confirmed
+`dadfailed` instead aborts MAP-E/lw4o6 before publishing any route or redirect.
+The handler takes down the alias if its creation succeeded, removes any SNAT
+table installed by this setup and the temporary rule file, reports
+`CE_DAD_FAILED` and blocks automatic restart. This leaves other routes such as
+PPPoE usable; fix the address conflict before retrying. `MAPE_UP_WAIT_TIMEOUT`
+leaves room for the wait. The alias JSON is built in a subshell because
+`json_init` would otherwise wipe the pending `proto_init_update` message.
 
 ### SNAT allocation
 
@@ -271,13 +274,16 @@ must not be forced through unchanged: its translated tuple may already exist.
 
 The rotation is weighted by segment size: `numgen inc mod <total ports>` over a
 map with one slot per port. Each pool's slots sit at the evenly spaced positions
-`(2k+1)/(2*size)`, sorted, so consecutive flows still land in different pools.
+`(2k+1)/(2*size)`, sorted. This spreads out each pool's turns but does not
+guarantee distinct pools for consecutive flows, including at wraparound.
+The generator checks the final slot count before submitting any rules: nft
+would otherwise accept a sparse map and leave some flows without SNAT.
 An even per-pool rotation (`mod <pool count>`) was wrong once reservations cut
 a run into fragments: forwards on 1248/1249/1251/1253 leave one-port pools 1250
-and 1252, and each got as many new flows as a 16-port pool. A second flow to a
-destination already mapped through that single port (typically the router's own
-DNS to one upstream resolver) could not get a unique tuple and was dropped at
-conntrack confirm, showing as equal `insert_failed` and `drop` counts. The map
+and 1252, and each got as many new flows as a 16-port pool. If another flow to the
+same destination (e.g. an upstream DNS resolver) selects an occupied singleton,
+it can be dropped at conntrack confirm. This can increment both `insert_failed`
+and `drop`; matching counters alone do not identify the cause. The map
 holds `RANGETOTAL` entries (about 1004 for OCN); building it adds well under
 0.1s on a Filogic router.
 
@@ -448,6 +454,7 @@ available (no additional Python packages are needed):
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py --scenario time-wait
 uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py --scenario cross-block
+uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py --scenario rotation
 ```
 
 - The default collision fixture covers TCP/UDP/ICMP, reservation hot updates,
@@ -455,6 +462,11 @@ uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py 
 - `time-wait` confirms a real TCP conntrack TIME_WAIT entry, then sets a fixed
   timeout **only on that isolated entry** to prevent sequence-dependent
   reclamation. It does not fabricate the TCP state.
+- `rotation` compares equal per-pool rotation with the generated weighted
+  rotation in separate namespaces. It sends 1004 UDP flows to one endpoint
+  with four reservations splitting the first of 63 ranges. The control loses
+  36 flows; the weighted rotation must use all 1004 legal ports exactly once.
+  This is a single-cycle test, not a general guarantee against collisions.
 - `cross-block` demonstrates the accepted limitation: the selected segment
   fills while another still has free ports. A successful test exit does not
   establish cross-segment fallback.

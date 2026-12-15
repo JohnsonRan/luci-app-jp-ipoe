@@ -84,15 +84,18 @@ jp_ipoe_ce_address_state() {
 # While the local address is tentative, the kernel drops every tunnel packet
 # and logs "map-<cfg> xmit: Local address not yet configured!". Publishing
 # the tunnel and its IPv4 default route after DAD leaves LAN traffic on the
-# other routes meanwhile. On timeout or DAD failure, publish anyway as the
-# stock handler does.
+# other routes meanwhile. A timeout (1) is inconclusive; a confirmed
+# duplicate (2) must not install a default route through an unusable CE.
 jp_ipoe_wait_ce_address() {
 	local addr="$1" waited=0 state
 	while :; do
 		state="$(jp_ipoe_ce_address_state "$addr")"
 		case "$state" in
 			ready) return 0 ;;
-			dadfailed) break ;;
+			dadfailed)
+				echo "CE address $addr failed DAD; refusing to publish the tunnel"
+				return 2
+				;;
 		esac
 		[ "$waited" -lt "$JP_IPOE_CE_DAD_WAIT" ] || break
 		sleep 1
@@ -106,7 +109,7 @@ proto_map_setup() {
 	local cfg="$1"
 	local iface="$2"
 	local link="map-$cfg"
-	local portsets snat_ip
+	local portsets snat_ip ce_addr alias_added=0 dad_rc=0
 
 	local maptype type legacymap mtu ttl tunlink zone encaplimit
 	local rule ipaddr ip4prefixlen ip6prefix ip6prefixlen peeraddr ealen psidlen psid offset
@@ -265,11 +268,24 @@ proto_map_setup() {
 	proto_close_data
 
 	# Stock adds the CE alias after proto_send_update, so the default route
-	# points into a tunnel whose local address is still in DAD. No failure
-	# return follows this point, so the alias cannot outlive a failed setup.
+	# points into a tunnel whose local address is still in DAD.
 	if [ "$maptype" = "lw4o6" -o "$maptype" = "map-e" ]; then
-		jp_ipoe_add_ce_alias "$cfg" "$(eval "echo \$RULE_${k}_PD6IFACE")" "$(eval "echo \$RULE_${k}_IPV6ADDR")"
-		jp_ipoe_wait_ce_address "$(eval "echo \$RULE_${k}_IPV6ADDR")"
+		ce_addr="$(eval "echo \$RULE_${k}_IPV6ADDR")"
+		jp_ipoe_add_ce_alias "$cfg" "$(eval "echo \$RULE_${k}_PD6IFACE")" "$ce_addr" && alias_added=1
+		jp_ipoe_wait_ce_address "$ce_addr" || dad_rc=$?
+		if [ "$dad_rc" = 2 ]; then
+			# No update has been sent: undo only the side effects of this setup.
+			if [ "$alias_added" = 1 ]; then
+				ifdown "${cfg}_" || echo "Failed to remove CE alias ${cfg}_" >&2
+			fi
+			if [ -n "$portsets" ]; then
+				jp_ipoe_run_helper teardown "$cfg" || echo "Failed to remove SNAT for $cfg" >&2
+			fi
+			rm -f "/tmp/map-$cfg.rules"
+			proto_notify_error "$cfg" "CE_DAD_FAILED"
+			proto_block_restart "$cfg"
+			return 1
+		fi
 	fi
 
 	proto_send_update "$cfg"

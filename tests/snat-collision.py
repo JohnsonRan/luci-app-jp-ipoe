@@ -4,6 +4,7 @@
 sudo python3 tests/snat-collision.py
 sudo python3 tests/snat-collision.py --scenario cross-block
 sudo python3 tests/snat-collision.py --scenario time-wait
+sudo python3 tests/snat-collision.py --scenario rotation
 sudo python3 tests/snat-collision.py --helper /path/to/old/helper --scenario time-wait
 
 Default: an occupied preferred port must fall back inside its legal block.
@@ -39,7 +40,7 @@ def command(*args, input=None):
                           check=True, timeout=20).stdout
 
 
-def generate(source, reserved):
+def generate(source, reserved, portsets=PORTSETS):
     source = re.sub(r'^\. .*$', '', source, flags=re.MULTILINE)
     marker = '\ncase "$1" in'
     if marker not in source:
@@ -52,7 +53,7 @@ nft() { cat; }
 '''
     batch = command('sh', '-s', input='set -eu\n' + source.split(marker)[0] + mocks +
                     "\nload_reserved_ports() { DONT_SNAT_TO='%s'; }\n" % ' '.join(map(str, reserved)) +
-                    "apply_rules test e0 203.0.113.1 '%s'\n" % PORTSETS)
+                    "apply_rules test e0 203.0.113.1 '%s'\n" % portsets)
     # Stable seed only for comparing an old jhash implementation across reloads.
     return re.sub(r'(jhash[^\n]*?mod \d+) map', r'\1 seed 0x12345678 map', batch)
 
@@ -140,6 +141,27 @@ def dial(port, destination='203.0.113.2', holder=False, timeout=2):
     held.append(s)
     s.connect((destination, 0 if proto == 'icmp' else 8000))
     return s, exchange(s, port, initial=True)
+
+if scenario == 'rotation':
+    # Closing the UDP sockets leaves the mappings in conntrack, but avoids
+    # needing 1004 simultaneous file descriptors. The peer reports each port.
+    seen = set()
+    for port in range(30000, 30000 + len(allowed)):
+        try:
+            _, mapped = dial(port, timeout=0.25)
+        except (PermissionError, socket.timeout):
+            # A dropped first packet can fail send() or leave no reply.
+            continue
+        finally:
+            held.pop().close()
+        if mapped in seen:
+            raise RuntimeError('duplicate mapping: '+str(mapped))
+        seen.add(mapped)
+    lost = len(allowed) - len(seen)
+    if lost != cfg['expected_loss']:
+        raise RuntimeError('lost %d UDP flows, expected %d' % (lost, cfg['expected_loss']))
+    print('PASS: %d unique legal UDP mappings, %d lost' % (len(seen), lost))
+    sys.exit(0)
 
 def pin_time_wait(port):
     # Confirm real TIME_WAIT, then prevent sequence-dependent NAT reclamation.
@@ -253,7 +275,7 @@ print('PASS: rejected transaction left rules and '+proto+' connection intact', f
 '''
 
 
-def test(protocol, scenario, batch, expanded):
+def test(protocol, scenario, batch, expanded, allowed=ALLOWED, expected_loss=0):
     prefix = 'jpct-' + uuid.uuid4().hex[:8]
     router, server = prefix + '-r', prefix + '-s'
     owned, process = [], None
@@ -292,8 +314,10 @@ table inet holders {
             ready.register(process.stdout, selectors.EVENT_READ)
             if not ready.select(5) or process.stdout.readline().strip() != 'READY':
                 raise RuntimeError('isolated responder failed to start')
-        cfg = dict(protocol=protocol, scenario=scenario, allowed=ALLOWED,
-                   batch=batch, expanded=expanded)
+        cfg = dict(protocol=protocol, scenario=scenario, allowed=allowed,
+                   expected_loss=expected_loss)
+        if scenario != 'rotation':
+            cfg.update(batch=batch, expanded=expanded)
         result = subprocess.run(['ip', 'netns', 'exec', router, sys.executable,
                                  '-u', '-c', CLIENT, json.dumps(cfg)],
                                 text=True, capture_output=True, timeout=30)
@@ -307,11 +331,32 @@ table inet holders {
         for ns in reversed(owned): command('ip', 'netns', 'delete', ns)
 
 
+def test_rotation(source):
+    starts = range(1248, 65536, 1024)
+    reserved = [1248, 1249, 1251, 1253]
+    portsets = ' '.join('%d-%d' % (p, p+15) for p in starts)
+    allowed = [p for start in starts for p in range(start, start+16) if p not in reserved]
+    weighted = generate(source, reserved, portsets)
+    # Reproduce the former equal-pool selector without needing Git history.
+    # The first three of 65 pools have 1, 1 and 10 ports. Each gets 16
+    # attempts in 1004 flows, so the control must lose 15 + 15 + 6 flows.
+    slots = ', '.join('%d : jump pool_%d' % (i, i) for i in range(65))
+    control, count = re.subn(r'numgen inc mod \d+ vmap \{[^}]+\}',
+                             'numgen inc mod 65 vmap { '+slots+' }', weighted)
+    if count != 3:
+        raise RuntimeError('unexpected rotation rules; check control fixture')
+    print('Equal per-pool control:')
+    result = test('udp', 'rotation', control, None, allowed, expected_loss=36)
+    if result: return result
+    print('Generated rotation:')
+    return test('udp', 'rotation', weighted, None, allowed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--helper', type=Path, default=ROOT/'root/usr/libexec/jp-ipoe-map-nft')
     parser.add_argument('--protocol', choices=['tcp', 'udp', 'icmp', 'all'], default='all')
-    parser.add_argument('--scenario', choices=['within-block', 'cross-block', 'time-wait'], default='within-block')
+    parser.add_argument('--scenario', choices=['within-block', 'cross-block', 'time-wait', 'rotation'], default='within-block')
     args = parser.parse_args()
     if sys.platform != 'linux' or os.geteuid() != 0:
         parser.error('run as root on Linux; network namespaces are required')
@@ -319,6 +364,10 @@ def main():
         if not shutil.which(tool): parser.error('missing tool: '+tool)
     signal.signal(signal.SIGTERM, lambda signum, _: sys.exit(128+signum))
     source = args.helper.read_text()
+    if args.scenario == 'rotation':
+        if args.protocol not in ('udp', 'all'):
+            parser.error('rotation scenario requires UDP')
+        return test_rotation(source)
     batch, expanded = generate(source, RESERVED), generate(source, RESERVED[1:])
     if args.scenario == 'time-wait' and args.protocol not in ('tcp', 'all'):
         parser.error('TIME_WAIT scenario requires TCP')
