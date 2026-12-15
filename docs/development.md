@@ -8,8 +8,8 @@ This document covers implementation, maintenance commands and validation.
 
 This is an OpenWrt LuCI package, not a standalone binary. `root/` supplies
 router filesystem files; `htdocs/` supplies LuCI JavaScript. Runtime package
-dependencies are `map`, `conntrack`, `ucode`, `ucode-mod-uloop`,
-`ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
+dependencies are `map`, `kmod-nft-nat`, `conntrack`, `ucode`,
+`ucode-mod-uloop`, `ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
 firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax

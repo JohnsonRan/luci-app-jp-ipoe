@@ -28,8 +28,9 @@ connections are not supported.**
 Build this app into the firmware image. Copy the repository into
 `package/luci-app-jp-ipoe` in the OpenWrt source tree and select
 `CONFIG_PACKAGE_luci-app-jp-ipoe=y`. Run `make defconfig` before building.
-The package selects `map`, `conntrack`, `ucode` and the `uloop`, `ubus`
-and `rtnl` ucode modules. They are required, not optional runtime extras.
+The package selects `map`, `kmod-nft-nat`, `conntrack`, `ucode` and the
+`uloop`, `ubus` and `rtnl` ucode modules. They are required, not optional
+runtime extras.
 
 The image includes the patched `/lib/netifd/proto/map.sh`. Keep a local
 backup and LAN access when changing firmware. After boot, open **Network →
