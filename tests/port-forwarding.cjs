@@ -862,7 +862,7 @@ INSTANCE=125:96; REFUSE=1
 cmd_resume_mape access6 && fail ignored-ubus
 [ "$UP/$WAIT" = 3/2 ] || fail waited-after-refusal
 stop_managed_interfaces() { [ ! -f "$NETIFD_STATE" ] || fail armed-on-stop; }
-remove_managed_config() { :; }; remove_udp_split() { :; }
+remove_managed_config() { :; }; remove_udp_split() { :; }; remove_mss_clamp() { :; }
 remove_tcp_liberal() { :; }; remove_managed_wan6_state() { :; }
 teardown_managed_ipoe || fail stop
 INSTANCE=126:99; cmd_resume_mape access6
@@ -1252,6 +1252,7 @@ restart_wan6_interface() { ORDER="$ORDER restart"; [ "$FAIL_RESTART" != 1 ]; }
 stop_managed_interfaces() { ORDER="$ORDER stop"; }
 remove_managed_config() { :; }
 remove_udp_split() { :; }
+remove_mss_clamp() { :; }
 remove_tcp_liberal() { :; }
 network_get_device() { export "$1=eth0"; }
 network_get_prefix6() { export "$1=$INSTALLED"; }
@@ -1695,6 +1696,42 @@ echo 0 > "$P"
 [ "$(cat "$P")" = 1 ] || fail unchanged-path-skipped
 apply_tcp_liberal() { return 1; }
 cmd_start 2>/dev/null && fail unchanged-hid-failure
+exit 0
+`, tuningSetup);
+
+  assert.match(read('root/usr/sbin/jp-ipoe-setup'), /\tudp_split_is_current \|\| return 1\n\tmss_clamp_is_current \|\| return 1\n/,
+    'configuration_is_current must compare the MSS clamp include');
+  run('MAP-E MSS clamp: owned include for the MAP device, change detection, pipeline and teardown', String.raw`
+L="$TEST_TMP/mss.log"; : > "$L"
+fw4() { echo "fw4 $*" >> "$L"; }
+MAPE_IFACE=wan6mape
+mss_clamp_is_current && fail current-before-apply
+apply_mss_clamp 2>/dev/null || fail apply
+grep -Fxq '	type filter hook forward priority mangle; policy accept;' "$MSS_CLAMP_NFT" || fail hook
+grep -Fxq '	oifname "map-wan6mape" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu' "$MSS_CLAMP_NFT" || fail egress
+grep -Fxq '	iifname "map-wan6mape" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu' "$MSS_CLAMP_NFT" || fail ingress
+mss_clamp_is_current || fail not-current
+[ ! -s "$L" ] || fail reload-before-bringup
+MAPE_IFACE=ip4map
+mss_clamp_is_current && fail rename-unseen
+apply_mss_clamp 2>/dev/null || fail reapply
+grep -q 'map-wan6mape' "$MSS_CLAMP_NFT" && fail stale-device
+mss_clamp_is_current || fail renamed-not-current
+remove_mss_clamp 2>/dev/null || fail remove
+[ ! -e "$MSS_CLAMP_NFT" ] && grep -Fxq 'fw4 reload' "$L" || fail not-removed
+: > "$L"
+remove_mss_clamp || fail idempotent
+[ ! -s "$L" ] || fail needless-reload
+setup_firewall() { :; }; setup_pppoe_fallback_metrics() { :; }; apply_udp_split() { :; }
+apply_firewall_config 2>/dev/null || fail pipeline
+mss_clamp_is_current || fail pipeline-skipped-clamp
+stop_managed_interfaces() { :; }; remove_managed_config() { :; }; remove_udp_split() { :; }
+remove_tcp_liberal() { :; }; remove_managed_wan6_state() { :; }
+teardown_managed_ipoe 2>/dev/null || fail teardown
+[ ! -e "$MSS_CLAMP_NFT" ] || fail teardown-left-clamp
+: > "$TEST_TMP/not-a-dir"; MSS_CLAMP_NFT="$TEST_TMP/not-a-dir/clamp.nft"
+apply_firewall_config 2> "$TEST_TMP/mss-err" && fail ignored-write-failure
+grep -q '^ERROR: Cannot write' "$TEST_TMP/mss-err" || fail missing-error
 exit 0
 `, tuningSetup);
 

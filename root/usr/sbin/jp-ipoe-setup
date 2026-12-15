@@ -42,6 +42,7 @@ UDP_SPLIT_PRIORITY="4600"
 UDP_SPLIT_NFT="/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft"
 UDP_SPLIT_RULE="jp_ipoe_udp_rule"
 UDP_SPLIT_ROUTE="jp_ipoe_udp_route"
+MSS_CLAMP_NFT="/etc/nftables.d/61-jp-ipoe-mss-clamp.nft"
 TCP_LIBERAL_SYSCTL="/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf"
 TCP_LIBERAL_PROC="/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal"
 
@@ -668,6 +669,48 @@ $(udp_split_uci_state "$pppoe")
 EOF
 }
 
+# fw4 include (inside table inet fw4): clamp the MSS of TCP SYNs through the
+# MAP-E device to its route MTU, as a zone's mtu_fix does. LAN hosts with a
+# 1500-byte MTU otherwise rely on PMTU discovery across the 1460-byte tunnel,
+# and some sites stall. Owned and always installed, whatever the WAN zone's
+# mtu_fix says; a duplicate clamp is harmless because MSS only ever shrinks.
+render_mss_clamp_nft() {
+	cat <<EOF
+# Managed by luci-app-jp-ipoe (MAP-E MSS clamping); regenerated on Apply.
+chain jp_ipoe_mss_clamp {
+	type filter hook forward priority mangle; policy accept;
+	oifname "map-$MAPE_IFACE" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu
+	iifname "map-$MAPE_IFACE" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu
+}
+EOF
+}
+
+# Written during the start pipeline; bringup's fw4 reload loads it.
+apply_mss_clamp() {
+	local content
+	content="$(render_mss_clamp_nft)"
+	[ "$(cat "$MSS_CLAMP_NFT" 2>/dev/null)" != "$content" ] || return 0
+	mkdir -p "${MSS_CLAMP_NFT%/*}" &&
+	printf '%s\n' "$content" > "$MSS_CLAMP_NFT.tmp" &&
+	mv "$MSS_CLAMP_NFT.tmp" "$MSS_CLAMP_NFT" || {
+		rm -f "$MSS_CLAMP_NFT.tmp"
+		log_err "Cannot write $MSS_CLAMP_NFT."
+		return 1
+	}
+	log "MSS clamping enabled for map-$MAPE_IFACE."
+}
+
+remove_mss_clamp() {
+	[ -e "$MSS_CLAMP_NFT" ] || return 0
+	rm -f "$MSS_CLAMP_NFT" || return 1
+	fw4 reload 2>/dev/null || return 1
+	log "Removed MAP-E MSS clamping firewall include."
+}
+
+mss_clamp_is_current() {
+	[ "$(cat "$MSS_CLAMP_NFT" 2>/dev/null)" = "$(render_mss_clamp_nft)" ]
+}
+
 # Runtime sysctl, so it is applied on both the full and unchanged Apply paths.
 # Disabling restores the kernel default only if this package set it.
 apply_tcp_liberal() {
@@ -912,6 +955,7 @@ teardown_managed_ipoe() {
 	stop_managed_interfaces
 	remove_managed_config || return 1
 	remove_udp_split || return 1
+	remove_mss_clamp || return 1
 	remove_tcp_liberal || return 1
 	[ "$1" != keep-prefix ] || return 0
 	remove_managed_wan6_state
@@ -1136,6 +1180,7 @@ apply_auto_params() {
 apply_firewall_config() {
 	setup_firewall "$WAN6_IFACE" "$MAPE_IFACE" || return 1
 	setup_pppoe_fallback_metrics || return 1
+	apply_mss_clamp || return 1
 	apply_udp_split
 }
 
@@ -1313,6 +1358,7 @@ EOF
 		option_matches "network.$section.metric" "$PPPOE_FALLBACK_METRIC" || return 1
 	done
 	udp_split_is_current || return 1
+	mss_clamp_is_current || return 1
 	option_matches "dhcp.$WAN6_IFACE" dhcp && option_matches "dhcp.$WAN6_IFACE.interface" "$WAN6_IFACE" || return 1
 	if [ "$DHCPV6_RELAY" = 1 ]; then
 		option_matches "dhcp.$WAN6_IFACE.master" 1 && option_matches "dhcp.$WAN6_IFACE.ndproxy_routing" 1 || return 1

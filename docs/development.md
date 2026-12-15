@@ -353,6 +353,24 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 If capability checks fail (`mape-snat-ctl` missing or module not loaded),
 `validate_config` and `apply_rules` abort before changing live state.
 
+### MSS clamping
+
+The tunnel MTU is 1460 (`MAPE_MTU`) while LAN hosts usually use 1500. Without
+MSS clamping, TCP through MAP-E depends on PMTU discovery, and sites whose
+path drops the ICMP errors stall after the handshake. A WAN zone's
+`mtu_fix` covers MAP-E once the interface joins the zone, but users can turn
+it off, and the package does not own that zone option.
+
+Setup therefore always installs its own fw4 include,
+`/etc/nftables.d/61-jp-ipoe-mss-clamp.nft`: chain `jp_ipoe_mss_clamp` in
+`inet fw4`, forward hook at `mangle`, with the same rules fw4 renders for
+`mtu_fix` (`tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu`)
+for `oifname` and `iifname` `map-<cfg>`. With `mtu_fix` also on, the second
+clamp is a no-op: the kernel only lowers an MSS. The include is written in the
+full pipeline (`apply_firewall_config`), compared by `configuration_is_current`
+(`mss_clamp_is_current`), loaded by bringup's `fw4 reload` and removed by
+`teardown_managed_ipoe`. There is no option to disable it.
+
 ### UDP via PPPoE and TCP conntrack tuning
 
 Both options are off by default and are managed state: Stop (and therefore
