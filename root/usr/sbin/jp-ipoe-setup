@@ -43,14 +43,16 @@ UDP_SPLIT_ROUTE="jp_ipoe_udp_route"
 TCP_LIBERAL_SYSCTL="/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf"
 TCP_LIBERAL_PROC="/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal"
 
+# stderr is what the terminal and LuCI's detached apply log show. Under procd
+# (init.d sets JP_IPOE_SYSLOG_ONLY) stderr is itself logged, so skip the copy.
 log() {
 	logger -t "$LOG_TAG" "$@"
-	echo "$@" >&2
+	[ "$JP_IPOE_SYSLOG_ONLY" = 1 ] || echo "$@" >&2
 }
 
 log_err() {
 	logger -t "$LOG_TAG" -p daemon.err "$@"
-	echo "ERROR: $@" >&2
+	[ "$JP_IPOE_SYSLOG_ONLY" = 1 ] || echo "ERROR: $@" >&2
 }
 
 FIREWALL_ZONE_MATCH=""

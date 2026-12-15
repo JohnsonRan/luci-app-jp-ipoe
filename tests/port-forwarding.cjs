@@ -605,6 +605,25 @@ check_writes() {
  done
 }
 `;
+  run('procd-run logs reach syslog once; other runs keep the stderr copy', `
+logger() { echo "SYSLOG $*"; }
+both() { log hello; log_err broken; }
+JP_IPOE_SYSLOG_ONLY=1
+[ -z "$(both 2>&1 >/dev/null)" ] || fail procd-stderr-duplicate
+[ "$(both 2>/dev/null)" = "$(printf 'SYSLOG -t jp-ipoe hello\\nSYSLOG -t jp-ipoe -p daemon.err broken')" ] || fail procd-syslog-lost
+JP_IPOE_SYSLOG_ONLY=
+[ "$(both 2>&1 >/dev/null)" = "$(printf 'hello\\nERROR: broken')" ] || fail interactive-stderr-lost
+exit 0
+`, setup);
+  run('forward helper errors are not echoed twice under procd', `
+logger() { :; }
+JP_IPOE_SYSLOG_ONLY=1
+[ -z "$(jp_forward_error boom 2>&1)" ] || fail procd-stderr-duplicate
+JP_IPOE_SYSLOG_ONLY=
+[ "$(jp_forward_error boom 2>&1)" = 'ERROR: boom' ] || fail interactive-stderr-lost
+exit 0
+`, command);
+
   run('WAN6 UCI failures stop writes and report failure', `
 DB_network_access6_TYPE=interface; DB_network_access6_proto=dhcpv6
 ensure_wan6_duid_ll() { uci set network.access6.clientid=test; }
@@ -1420,6 +1439,7 @@ for DB_jp_ipoe_config_enabled in 0 1; do
  boot || fail boot
  if [ "$DB_jp_ipoe_config_enabled" = 1 ]; then
   [ "$CALLS" = boot ] || fail boot-action-changed
+  [ "$ENV" = JP_IPOE_SYSLOG_ONLY=1 ] || fail procd-logs-twice
  else
   [ -z "$CALLS" ] || fail disabled-boot-started
  fi
@@ -1427,7 +1447,7 @@ done
 `, read('root/etc/init.d/jp_ipoe').replaceAll('/usr/sbin/jp-ipoe-setup', 'setup_mock') + `
 setup_mock() { CALLS="$*"; }
 procd_open_instance() { :; }; procd_close_instance() { :; }
-procd_set_param() { [ "$1" != command ] || CALLS="$3"; return 0; }
+procd_set_param() { [ "$1" != command ] || CALLS="$3"; [ "$1" != env ] || ENV="$2"; return 0; }
 start() { start_service "$@"; }
 `);
 
