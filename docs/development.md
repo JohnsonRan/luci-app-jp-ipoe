@@ -12,11 +12,13 @@ dependencies are `map`, `conntrack`, `ucode`, `ucode-mod-uloop`,
 `ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
 firmware images; the SDK instructions below are for build checks.
 
-The [CI workflow](../.github/workflows/build-packages.yml) builds with OpenWrt
-25.12 (`apk`) SDKs for x86/64 and armsr/armv8. Use an SDK matching the target
-firmware and configured package feeds. The supported runtime baseline is
-OpenWrt 25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone
-do not establish that optional modules or userspace tools are present.
+The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
+checks, executes `tests/snat-collision.py` in isolated Linux network namespaces,
+and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK compile check without
+publishing release packages. Use an SDK matching the target firmware and
+configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
+SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
+that optional modules or userspace tools are present.
 
 Copy this repository into `package/luci-app-jp-ipoe` in that SDK, then run
 these commands from the SDK root:
@@ -65,9 +67,8 @@ the patched handler is removed; reinstall `map` to recover stock support. An
 unwritable filesystem can prevent both restoration and withdrawal and requires
 manual recovery. No hook claims to validate live tunnel behavior.
 
-Bump `PKG_VERSION` / `PKG_RELEASE` when releasing. Tags matching
-`v*` trigger a release; a manual workflow run produces a nightly prerelease.
-A successful package build is not a live-line connectivity test.
+Bump `PKG_VERSION` / `PKG_RELEASE` when releasing. A successful package build is
+not a live-line connectivity test.
 
 ## Runtime architecture
 
@@ -476,8 +477,9 @@ From the repository root, with Node.js and POSIX `sh`/`awk` available:
 node tests/port-forwarding.cjs
 ```
 
-No npm dependencies are required. CI runs this suite before any SDK builds;
-Python fixture syntax is also checked there, without executing kernel tests.
+No npm dependencies are required. CI runs this suite first, then runs
+`tests/snat-collision.py` in Linux netns and the OpenWrt 25.12 SDK compile
+check.
 The suite includes relay/server-mode startup, interface-role and firewall
 ownership guards, failure propagation, cleanup/retry, signal/lock ordering,
 PPPoE scoping and BMR-aware status. WAN6 cases cover default/custom name creation,
