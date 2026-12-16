@@ -1,6 +1,7 @@
 // Dependency-free checks: node tests/port-forwarding.cjs (requires POSIX sh + awk).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
@@ -235,18 +236,23 @@ printf '30720\\n' > "$TEST_TMP/netfilter/nf_conntrack_max"
   const top48 = s => { const g = s.replace(/::$/, '').split(':'); while (g.length < 3) g.push('0');
     return g.slice(0, 3).reduce((v, x) => v * 65536 + parseInt(x, 16), 0); };
   const v4num = s => s.split('.').reduce((v, x) => v * 256 + Number(x), 0);
-  const rules = read('root/usr/share/jp-ipoe/mape-rules').split('\n').filter(l => /^[0-9a-f]/.test(l)).map(l => {
+  const rules = read('root/usr/share/jp-ipoe/mape-rules').split('\n').filter(l => !/^\s*(?:#|$)/.test(l)).map(l => {
     const f = l.split(' ');
     assert.equal(f.length, 6, l);
     const [p6, l6] = f[0].split('/'), [p4, l4] = f[1].split('/'), [ea, psid, off] = f.slice(2, 5).map(Number);
     const r = { line: l, p6, len: Number(l6), base: top48(p6), p4, l4: Number(l4), ea, psid, off, br: f[5] };
     assert.match(f[0], /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){0,2}::\/\d+$/, l);
+    assert.match(f[1], /^(?:\d+\.){3}\d+\/\d+$/, l);
+    assert.ok(net.isIPv4(p4), l);
+    assert.ok(r.l4 <= 32, l);
+    for (const value of f.slice(2, 5)) assert.match(value, /^\d+$/, l);
     assert.ok(r.len >= 16 && r.len <= 48 && r.len + ea <= 64, l);
     assert.equal(r.base % 2 ** (48 - r.len), 0, `unaligned IPv6 ${l}`);
     assert.equal(v4num(p4) % 2 ** (32 - r.l4), 0, `unaligned IPv4 ${l}`);
     assert.equal(psid, ea - (32 - r.l4), `PSID length ${l}`);
     assert.ok(off + psid <= 16, l);
     assert.match(r.br, /^[0-9a-f:]+$/, l);
+    assert.ok(net.isIPv6(r.br), l);
     return r;
   });
   assert.ok(rules.length > 400);
@@ -255,15 +261,16 @@ printf '30720\\n' > "$TEST_TMP/netfilter/nf_conntrack_max"
   for (const a of rules) for (const b of rules)
     assert.ok(a === b || a.len > b.len || Math.floor(b.base / 2 ** (48 - a.len)) !== a.base / 2 ** (48 - a.len),
       `overlapping rules ${a.line} / ${b.line}`);
-  const inside = r => { const v = r.base + Math.floor(2 ** (48 - r.len) / 3); // a /48 inside the rule
+  const inside = r => { const v = r.base + Math.floor(2 ** (48 - r.len) * 2 / 3); // exercise the upper half, including odd /32s
     return [Math.floor(v / 2 ** 32), Math.floor(v / 65536) % 65536, v % 65536].map(x => x.toString(16)).join(':') + ':1234::/64'; };
-  const sample = rules.filter((r, i) => r.len >= 39 || i % 9 === 0);
+  const sample = rules.filter((r, i) => r.len === 31 || r.len >= 39 || i % 9 === 0);
   const expect = r => [`JP_AUTO_IPADDR='${r.p4}'`, `JP_AUTO_IP4PREFIXLEN='${r.l4}'`, `JP_AUTO_IP6PREFIX='${r.p6}'`,
     `JP_AUTO_IP6PREFIXLEN='${r.len}'`, `JP_AUTO_EALEN='${r.ea}'`, `JP_AUTO_PSIDLEN='${r.psid}'`,
     `JP_AUTO_OFFSET='${r.off}'`, `JP_AUTO_BR='${r.br}'`].join('\n');
   fs.writeFileSync(tmp + '/resolve-expect', sample.map(r => inside(r) + '\n' + expect(r)).join('\n') + '\n');
   fs.writeFileSync(tmp + '/rules-lpm', '# order must not matter\n240b:10::/31 106.72.0.0/15 25 8 4 2404:9200:225:100::64\n' +
-    '240b:10:3000::/36 192.0.2.0/24 20 8 4 2001:db8::1\n240b:10:3000::/35 198.51.100.0/24 21 8 4 2001:db8::2\n' +
+    '240b:10:3000::/36 192.0.2.0/24 20 12 4 2001:db8::1\n240b:10:2000::/35 198.51.100.0/24 21 13 3 2001:db8::2\n' +
+    '240b:14:3000::/31 106.72.0.0/15 25 8 4 2001:db8::4\n240b:16:1::/32 106.72.0.0/16 24 8 4 2001:db8::5\n' +
     "240b:12::/31 14.8.0.0/15 25 8 4 2404:9200:225:100::64'$(id)'\n" +
     '240b:250::/31 14.10.0.0/15 25 8 4\n2400:4000::/15 10.0.0.0/8 33 0 0 2001:db8::3\n');
   run('MAP rule lookup: longest prefix wins for /31 through /40 OCN, v6plus and IPv6 Option rules', `
@@ -290,8 +297,9 @@ for addr in 2400:4152:f900:: 2001:db8::1 240c:10:: '' ::; do
 done
 JP_IPOE_RULES="$TEST_TMP/rules-lpm"
 jp_ipoe_resolve_params 240b:10:3123::1 | grep -qx "JP_AUTO_BR='2001:db8::1'" || fail longest-prefix
-jp_ipoe_resolve_params 240b:10:2000::1 | grep -qx "JP_AUTO_BR='2404:9200:225:100::64'" || fail shorter-prefix
-for addr in 240b:12:: 240b:250:: 2400:4000::; do
+jp_ipoe_resolve_params 240b:10:2000::1 | grep -qx "JP_AUTO_BR='2001:db8::2'" || fail middle-prefix
+jp_ipoe_resolve_params 240b:10:4000::1 | grep -qx "JP_AUTO_BR='2404:9200:225:100::64'" || fail shorter-prefix
+for addr in 240b:12:: 240b:14:: 240b:16:: 240b:250:: 2400:4000::; do
  jp_ipoe_resolve_params "$addr" >/dev/null && fail "accepted malformed rule for $addr"
 done
 JP_IPOE_RULES="$TEST_TMP/missing"

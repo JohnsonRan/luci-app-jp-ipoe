@@ -271,6 +271,11 @@ IPv6 Option rules come from the fc2 calculator tables. OCN Virtual Connect
 rules are the list fetched from the OCN rule server (`/33` to `/40`,
 including blocks the fc2 calculator reports as unsupported), published as
 `ocn-map-rules.txt` in [imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).
+After upgrading, the first Auto Apply may rebuild the tunnel for a changed OCN
+rule or for BIGLOBE `2404:7a82::/38`, `2404:7a83::/38`, `2404:7a86::/38` and
+`2404:7a87::/38`. For those four, only the prefix spelling changed (`:0::` to
+`::`); the address and port mapping are unchanged.
+
 To refresh OCN data, convert that file's
 `<prefix> <len> <ipv4> <len> <psid-len> <ea-len> <br>` columns with offset
 `6`. `resolve` supplies the matched rule as `JP_AUTO_*` shell assignments

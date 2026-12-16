@@ -186,6 +186,7 @@ jp_ipoe_resolve_params() {
 			if (n < 1 || n > 3) next
 			r0 = hex(g[1]); r1 = (n >= 2) ? hex(g[2]) : 0; r2 = (n >= 3) ? hex(g[3]) : 0
 			if (r0 < 0 || r1 < 0 || r2 < 0 || a0 != r0) next
+			if (len <= 32 && r2 != 0) next
 			if (len >= 32) { if (a1 != r1) next }
 			else if (mask(a1, 32 - len) != r1) next
 			if (len > 32 && mask(a2, 48 - len) != r2) next
