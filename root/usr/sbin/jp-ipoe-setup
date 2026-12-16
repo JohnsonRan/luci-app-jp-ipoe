@@ -590,8 +590,7 @@ find_lan_device() {
 	printf '%s' "$dev"
 }
 
-# netifd names every PPPoE L3 interface "pppoe-<section>" regardless of whether
-# PPPoE is currently up (e.g. during boot teardown).
+# Mirror ppp.sh even when PPPoE is down during boot teardown.
 find_pppoe_device() {
 	local section="$1"
 	case "$section" in
@@ -600,11 +599,20 @@ find_pppoe_device() {
 			return 1
 			;;
 	esac
-	[ "${#section}" -le 9 ] || {
-		log_err "PPPoE interface name '$section' must be at most 9 characters (pppoe- prefix)."
+	local dev
+	dev="$(uci -q get "network.$section.pppname")" || dev=""
+	[ -n "$dev" ] || dev="pppoe-$section"
+	case "$dev" in
+		.|..|lo|"map-$MAPE_IFACE"|*[!A-Za-z0-9_.-]*)
+			log_err "Invalid PPPoE device '$dev' for PPPoE inbound reply routing."
+			return 1
+			;;
+	esac
+	[ "${#dev}" -le 15 ] || {
+		log_err "PPPoE device '$dev' must be at most 15 characters. Set a shorter pppname."
 		return 1
 	}
-	printf 'pppoe-%s' "$section"
+	printf '%s' "$dev"
 }
 
 # fw4 include inside table inet fw4. Classify selected new LAN IPv4 flows and,

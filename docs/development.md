@@ -429,8 +429,8 @@ changing active UDP exclusions restarts MAP-E.
 - `other_via_pppoe` selects protocols other than TCP, UDP and ICMP. It also
   selects TCP 1723 and UDP 500/4500 independently of the UDP exclusions to
   keep PPTP and IPsec control and data traffic on the same uplink.
-- `reply_via_pppoe` marks new IPv4 flows arriving on `pppoe-<section>` (validated
-  for safe characters and `<= 9` characters to stay within `IFNAMSIZ`), restores
+- `reply_via_pppoe` marks new IPv4 flows arriving on the PPPoE device (`pppname`
+  or `pppoe-<section>`, validated for safe characters and a 15-byte limit), restores
   the packet mark on non-`lo`/non-`map-<cfg>` ingress (covering multi-LAN/VLAN
   replies and strict `rp_filter=1`) and in `jp_ipoe_udp_pppoe_out` (`output`
   `route` hook) for router-originated replies. It never opens firewall ports.
@@ -441,7 +441,7 @@ Owned state:
   `inet fw4`, prerouting at `mangle - 1` (plus `jp_ipoe_udp_pppoe_out` at `type
   route hook output priority mangle` when `reply_via_pppoe` is enabled).
   Selected new IPv4 flows from the `lan` L3 device to non-private unicast
-  destinations (and new flows arriving on `pppoe-<section>` under
+  destinations (and new flows arriving on the PPPoE device under
   `reply_via_pppoe`) get ct mark bit `0x10000000`, copied to the packet mark.
   The bit is outside fw4/Tailscale's `0x00ff0000`.
 - `network.jp_ipoe_udp_local_rule` (`fwmark 0x10000000/0x10000000 lookup main`,

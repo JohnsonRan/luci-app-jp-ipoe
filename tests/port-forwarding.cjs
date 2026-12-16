@@ -1903,7 +1903,7 @@ udp_split_is_current || fail disabled-not-current
 : > "$U.log"
 remove_udp_split || fail idempotent
 [ ! -s "$U.log" ] || fail needless-reload
-# Reply-only mode: loads from UCI, rejects >9-char PPPoE sections, works without
+# Reply-only mode: loads from UCI, validates the PPPoE device, works without
 # a LAN device, renders ingress/output/local rules, and cleans up completely.
 DB_jp_ipoe_config_other_via_pppoe=0
 DB_jp_ipoe_config_reply_via_pppoe=1
@@ -1917,7 +1917,15 @@ DB_network_sections='wan_pppoe1 wan6'
 DB_network_wan_pppoe1_TYPE=interface; DB_network_wan_pppoe1_proto=pppoe
 DB_firewall_wan_network='wan_pppoe1 wan6 wan6mape'
 validate_config 2> "$U.err" && fail reply-accepted-long-pppoe
-grep -q '^ERROR: .*9 characters' "$U.err" || fail reply-long-pppoe-error
+grep -q '^ERROR: .*15 characters' "$U.err" || fail reply-long-pppoe-error
+printf 'ppp0' > "$U/network.wan_pppoe1.pppname"
+validate_config || fail reply-rejected-short-override
+[ "$(find_pppoe_device wan_pppoe1)" = ppp0 ] || fail reply-override
+for bad in 'ppp*' 'ppp"0' 'ppp 0' lo map-wan6mape 1234567890123456; do
+ printf '%s' "$bad" > "$U/network.wan_pppoe1.pppname"
+ validate_config 2> "$U.err" && fail "reply accepted pppname $bad"
+done
+rm "$U/network.wan_pppoe1.pppname"
 DB_network_sections='wan_pppoe wan6'
 DB_network_wan_pppoe_TYPE=interface; DB_network_wan_pppoe_proto=pppoe
 DB_firewall_wan_network='wan_pppoe wan6 wan6mape'
@@ -1938,6 +1946,13 @@ grep -Fq 'meta nfproto ipv4 ct mark & 0x10000000 == 0x10000000 meta mark set met
 [ "$(cat "$U/network.jp_ipoe_udp_local_rule.suppress_prefixlength")" = 0 ] || fail local-rule-suppress
 [ "$(cat "$U/network.jp_ipoe_udp_local_rule.priority")" = 4599 ] || fail local-rule-priority
 [ "$(cat "$U/network.jp_ipoe_udp_local_rule.mark")" = 0x10000000/0x10000000 ] || fail local-rule-mark
+printf 'ppp-wan.1' > "$U/network.wan.pppname"
+udp_split_is_current && fail reply-pppname-change-unseen
+apply_udp_split && udp_split_is_current || fail reply-pppname-apply
+grep -Fq 'iifname "ppp-wan.1" meta nfproto ipv4 ct state new' "$UDP_SPLIT_NFT" || fail reply-custom-device
+[ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail reply-custom-route
+rm "$U/network.wan.pppname"
+apply_udp_split || fail restore-default-device
 MAPE_IFACE=ip4map
 udp_split_is_current && fail reply-mape-rename-unseen
 MAPE_IFACE=wan6mape
