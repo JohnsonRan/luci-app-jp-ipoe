@@ -679,8 +679,11 @@ render_mss_clamp_nft() {
 # Managed by luci-app-jp-ipoe (MAP-E MSS clamping); regenerated on Apply.
 chain jp_ipoe_mss_clamp {
 	type filter hook forward priority mangle; policy accept;
-	oifname "map-$MAPE_IFACE" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu
 	iifname "map-$MAPE_IFACE" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu
+}
+chain jp_ipoe_mss_clamp_out {
+	type filter hook postrouting priority mangle; policy accept;
+	oifname "map-$MAPE_IFACE" tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu
 }
 EOF
 }
@@ -700,11 +703,18 @@ apply_mss_clamp() {
 	log "MSS clamping enabled for map-$MAPE_IFACE."
 }
 
-remove_mss_clamp() {
-	[ -e "$MSS_CLAMP_NFT" ] || return 0
-	rm -f "$MSS_CLAMP_NFT" || return 1
-	fw4 reload 2>/dev/null || return 1
-	log "Removed MAP-E MSS clamping firewall include."
+# Withdraw both includes before any explicit teardown reload. Either file may
+# be malformed, and a previous failed reload may have left only live chains.
+remove_managed_includes() {
+	if [ -e "$MSS_CLAMP_NFT" ] || [ -e "$UDP_SPLIT_NFT" ]; then
+		rm -f "$MSS_CLAMP_NFT" "$UDP_SPLIT_NFT" || return 1
+	else
+		nft list chain inet fw4 jp_ipoe_mss_clamp >/dev/null 2>&1 ||
+			nft list chain inet fw4 jp_ipoe_mss_clamp_out >/dev/null 2>&1 ||
+			nft list chain inet fw4 jp_ipoe_udp_pppoe >/dev/null 2>&1 || return 0
+	fi
+	fw4 reload 2>/dev/null || { log_err "Cannot reload fw4 after removing managed includes."; return 1; }
+	log "Removed managed firewall includes."
 }
 
 mss_clamp_is_current() {
@@ -953,9 +963,9 @@ remove_managed_wan6_state() {
 teardown_managed_ipoe() {
 	rm -f "$NETIFD_STATE" || return 1
 	stop_managed_interfaces
+	remove_managed_includes || return 1
 	remove_managed_config || return 1
 	remove_udp_split || return 1
-	remove_mss_clamp || return 1
 	remove_tcp_liberal || return 1
 	[ "$1" != keep-prefix ] || return 0
 	remove_managed_wan6_state
@@ -1012,6 +1022,13 @@ validate_config() {
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
+		return 1
+	}
+
+	# Linux IFNAMSIZ includes the terminator; reserve four bytes for "map-".
+	# Keep this out of the ownership guard so Stop can clean up older setups.
+	[ "${#MAPE_IFACE}" -le 11 ] || {
+		log_err "MAP-E interface name must be at most 11 characters (map- prefix)."
 		return 1
 	}
 

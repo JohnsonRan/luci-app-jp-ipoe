@@ -213,7 +213,7 @@ logread -e jp-ipoe
 | Preview cannot resolve parameters | WAN6 must already have global IPv6. If it does, your prefix may be outside the bundled lookup; obtain matching manual parameters. |
 | MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
 | LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
-| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check that `nft list chain inet fw4 jp_ipoe_mss_clamp` shows the rules; if not, use **Force Reconnect / Repair**. |
+| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check `nft list table inet fw4` for both `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`; if not, use **Force Reconnect / Repair**. |
 | Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
 | Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
 

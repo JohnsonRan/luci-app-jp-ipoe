@@ -362,8 +362,9 @@ path drops the ICMP errors stall after the handshake. A WAN zone's
 it off, and the package does not own that zone option.
 
 Setup therefore always installs its own fw4 include,
-`/etc/nftables.d/61-jp-ipoe-mss-clamp.nft`: chain `jp_ipoe_mss_clamp` in
-`inet fw4`, forward hook at `mangle`, with the same rules fw4 renders for
+`/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` in `inet fw4`. At priority `mangle`,
+`jp_ipoe_mss_clamp` checks ingress in forward and `jp_ipoe_mss_clamp_out` checks
+egress in postrouting (including rerouted local traffic), as fw4 does for
 `mtu_fix` (`tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu`)
 for `oifname` and `iifname` `map-<cfg>`. With `mtu_fix` also on, the second
 clamp is a no-op: the kernel only lowers an MSS. The include is written in the
@@ -561,8 +562,8 @@ and pinned TIME_WAIT controls.
 
 `sh tests/mss-clamp.sh` (root, `ip`, `nft`, Python 3) renders the MSS clamp
 include from `jp-ipoe-setup`, checks that it parses inside `table inet fw4`,
-and forwards a SYN with MSS 1460 through a router whose `map-wan6mape` uplink
-has MTU 1460. The server must see 1460 before the include is loaded and 1420
+and forwards SYNs in both directions through a router whose `map-wan6mape`
+uplink has MTU 1460. Each receiver must see 1460 before the include loads and 1420
 after. Pass another `jp-ipoe-setup` path as the first argument to test it.
 
 ## Validation scope

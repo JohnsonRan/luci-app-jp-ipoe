@@ -4,8 +4,8 @@
 #
 # A client reaches a server through a router whose upstream device is named
 # like the MAP-E tunnel (map-wan6mape) and has its 1460-byte MTU. The rendered
-# include must parse inside "table inet fw4", and once loaded the server must
-# see the client's SYN with MSS 1420 instead of 1460. Three temporary
+# include must parse inside "table inet fw4", and once loaded both endpoints
+# must see incoming SYNs with MSS 1420 instead of 1460. Three temporary
 # namespaces isolate all traffic and firewall rules.
 set -eu
 
@@ -17,7 +17,9 @@ cleanup() {
 	for n in c r s; do ip netns del "$TAG$n" 2>/dev/null || true; done
 	rm -rf "$TMP"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -32,8 +34,9 @@ for n in c r s; do
 	ip netns add "$TAG$n"
 	ip -n "$TAG$n" link set lo up
 done
-ip link add c0 netns "${TAG}c" type veth peer name r0 netns "${TAG}r"
-ip link add map-wan6mape netns "${TAG}r" mtu 1460 type veth peer name s0 netns "${TAG}s" mtu 1460
+# Keep both endpoints at 1500: ingress must lower MSS using the reverse path.
+ip -n "${TAG}c" link add c0 type veth peer name r0 netns "${TAG}r"
+ip -n "${TAG}r" link add map-wan6mape mtu 1460 type veth peer name s0 netns "${TAG}s"
 ip -n "${TAG}c" addr add 10.0.1.2/24 dev c0
 ip -n "${TAG}r" addr add 10.0.1.1/24 dev r0
 ip -n "${TAG}r" addr add 10.0.2.1/24 dev map-wan6mape
@@ -48,7 +51,8 @@ ip netns exec "${TAG}r" sysctl -qw net.ipv4.ip_forward=1
 
 ip netns exec "${TAG}r" nft -c -f "$TMP/fw4.nft" || fail "include does not parse inside table inet fw4"
 
-ip netns exec "${TAG}s" nft -f - <<'EOF'
+for n in c s; do
+	ip netns exec "$TAG$n" nft -f - <<'EOF'
 table inet t {
 	counter mss1420 { }
 	counter mss1460 { }
@@ -59,25 +63,32 @@ table inet t {
 	}
 }
 EOF
+done
 
-# Nothing listens: one SYN reaches the server, which answers with RST.
+# Neither destination listens: each SYN is answered with RST.
 syn() {
-	ip netns exec "${TAG}c" python3 -c '
-import socket
+	ip netns exec "$TAG$1" python3 -c '
+import socket, sys
 s = socket.socket()
 s.settimeout(2)
 try:
-    s.connect(("10.0.2.2", 8080))
+    s.connect((sys.argv[1], 8080))
 except OSError:
-    pass'
+    pass' "$2"
 }
 count() {
-	ip netns exec "${TAG}s" nft list counter inet t "$1" | awk '$1 == "packets" { print $2 }'
+	ip netns exec "$TAG$1" nft list counter inet t "$2" | awk '$1 == "packets" { print $2 }'
 }
 
-syn
-[ "$(count mss1460)/$(count mss1420)" = 1/0 ] || fail "baseline SYN: mss1460=$(count mss1460) mss1420=$(count mss1420)"
+check_both() {
+	syn c 10.0.2.2
+	syn s 10.0.1.2
+	for n in s c; do
+		got="$(count "$n" mss1460)/$(count "$n" mss1420)"
+		[ "$got" = "$1" ] || fail "$n: MSS 1460/1420 counts $got, expected $1"
+	done
+}
+check_both 1/0
 ip netns exec "${TAG}r" nft -f "$TMP/fw4.nft"
-syn
-[ "$(count mss1460)/$(count mss1420)" = 1/1 ] || fail "clamped SYN: mss1460=$(count mss1460) mss1420=$(count mss1420)"
-echo "PASS MSS clamp include parses in table inet fw4 and lowers a forwarded SYN from 1460 to 1420"
+check_both 1/1
+echo "PASS MSS clamp lowers forwarded SYNs from 1460 to 1420 in both directions"
