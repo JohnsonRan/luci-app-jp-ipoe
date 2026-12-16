@@ -148,8 +148,13 @@ and stdout is `JP_IPOE_UNCHANGED=1`. Network/firewall/DHCP configuration is not
 rewritten and those services are not reloaded. The refresh exists because
 `dont_snat_to` is consumed by the SNAT helper at bringup and never written to
 UCI, so the comparison cannot see a changed reservation; a refresh failure (tunnel
-changed underneath, or no port left for outbound NAT) fails the Apply with an
-`ERROR:` line. `validate_config` rejects malformed reservation entries before any
+changed underneath, no port left for outbound NAT, or a backend switch that could
+not complete) fails the Apply. The helper's own `ERROR:` line names the cause; the
+setup then adds one that says the settings are saved but not applied and names the
+backend that maps new connections now (`jp-ipoe-map-nft active`, same precedence
+as the Status tab), instead of guessing a cause. Every failed Apply in LuCI also
+says the settings are saved but not fully in effect, because `jp_ipoe` is
+committed before the run. `validate_config` rejects malformed reservation entries before any
 write, since the only runtime symptom would be `INVALID_PORTSETS`. Anything
 unknown takes the full setup path. Keep the checker in sync with options the
 setup helpers write.
@@ -371,6 +376,12 @@ and fail closed if the running module or CLI is too old; `jp-ipoe-map-nft`
 passes `--eim` to `mape-snat-ctl set` only when `snat_eim` is `1` (preserving
 compatibility with older `mape-snat-ctl`), then verifies `mape-snat-ctl get
 --ifname` reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
+The switch is not a transaction. If the new policy cannot be kept (the EIM
+readback fails, or the `jpipoe_<cfg>` table cannot be removed) and that table is
+confirmed present, the helper withdraws the policy: the table still maps every new
+connection first, so this leaves no gap and restores the previous nft-only state.
+With no table, or an unreadable nft state, the policy may be the only SNAT and
+stays. A failed `nft -f` leaves the previous rules in place.
 Changing `snat_eim` takes effect hot via `refresh_snat_reservations` without
 restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` from `mape-snat-ctl get`
 and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If capability

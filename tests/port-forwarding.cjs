@@ -1738,9 +1738,26 @@ refresh_snat_reservations() { grep -q COMMIT "$TEST_TMP/uci-log" || fail refresh
 [ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail unchanged-marker
 [ "$(grep -c PIPELINE "$TEST_TMP/uci-log")" = 0 ] || fail redundant-apply
 refresh_snat_reservations() { echo 'ERROR: helper detail' >&2; return 1; }
+# A failed refresh can leave the previous backend running: name the one the
+# helper reports instead of guessing a cause.
+sh() {
+  [ "$1 $2" = '/usr/libexec/jp-ipoe-map-nft active' ] && [ -n "$3" ] && [ "$4" = "map-$3" ] || return 99
+  [ "\${ACTIVE_SNAT_FAIL:-0}" = 0 ] || return 1
+  echo "\${ACTIVE_SNAT:-nft}"
+}
 cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure
 grep -Fxq 'ERROR: helper detail' "$TEST_TMP/refresh-err" || fail swallowed-refresh-cause
-grep -q '^ERROR: .*reserved IPv4 ports could not be applied' "$TEST_TMP/refresh-err" || fail missing-refresh-error
+grep -Fxq 'ERROR: Settings are saved but not applied to the running SNAT; new outbound connections use nftables SNAT. Fix the error above and apply again, or use Force Reconnect / Repair.' "$TEST_TMP/refresh-err" || fail missing-refresh-error
+grep -q 'Reserved IPv4 Ports cover every' "$TEST_TMP/refresh-err" && fail misleading-reservation-hint
+ACTIVE_SNAT=kmod-eim cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-kmod
+grep -q 'new outbound connections use kernel module SNAT with UDP EIM on\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-eim-state
+ACTIVE_SNAT=kmod cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-kmod-off
+grep -q 'new outbound connections use kernel module SNAT with UDP EIM off\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-state
+ACTIVE_SNAT=none cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-none
+grep -q 'new outbound connections use no SNAT\\.' "$TEST_TMP/refresh-err" || fail refresh-none-state
+ACTIVE_SNAT_FAIL=1 cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-unknown
+grep -q 'could not be determined (see the Status tab)' "$TEST_TMP/refresh-err" || fail refresh-unknown-state
+unset -f sh
 refresh_snat_reservations() { fail refresh-outside-shortcut; }
 cmd_stop() { echo STOP >> "$TEST_TMP/uci-log"; }
 cmd_repair || fail repair
@@ -1751,9 +1768,9 @@ cmd_start && fail hidden-error
 exit 0
 `, setup);
   log = fs.readFileSync(tmp + '/uci-log', 'utf8');
-  assert.equal((log.match(/CHECK/g) || []).length, 4);
+  assert.equal((log.match(/CHECK/g) || []).length, 8);
   assert.equal((log.match(/PIPELINE/g) || []).length, 2);
-  assert.equal((log.match(/COMMIT/g) || []).length, 4);
+  assert.equal((log.match(/COMMIT/g) || []).length, 8);
   assert.equal((log.match(/SNAT/g) || []).length, 1);
   assert.equal((log.match(/STOP/g) || []).length, 1);
 
@@ -2320,7 +2337,7 @@ start() { start_service "$@"; }
     .replace('${IPKG_INSTROOT:-}/usr/libexec/jp-ipoe-install-map', tmp + '/restore-mock');
   fs.writeFileSync(tmp + '/restore-mock', '#!/bin/sh\necho restore >> "$TEST_TMP/remove-order"\nexit "${RESTORE_RC:-0}"\n');
   const uninstallSetup = setup
-    .replace('sh /usr/libexec/jp-ipoe-map-nft', 'snat_cleanup_mock')
+    .replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'snat_cleanup_mock teardown')
     .replaceAll('sh /usr/libexec/jp-ipoe-install-map', 'restore_mock');
   const initForUninstall = read('root/etc/init.d/jp_ipoe').replaceAll('/usr/sbin/jp-ipoe-setup', 'setup_hook');
   run('live prerm: async teardown barrier, masked init errors, SNAT proof, fallback restoration and isolation', `
@@ -3060,9 +3077,18 @@ grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 2000
 state nft-table
 NFT_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-nft-delete-fail
 grep -q '^ERROR: Kernel SNAT policy is installed, but nft table jpipoe_wan6mape could not be removed' "$TEST_TMP/kmod-err" || fail kmod-nft-delete-fail-err
+# The surviving nft table still maps every new connection, so the new policy
+# is withdrawn without a gap: the live state is the previous nft-only one.
+[ -f "$TEST_TMP/nft-table" ] && [ ! -f "$TEST_TMP/ctl-policy" ] || fail kmod-nft-delete-fail-left-both
+[ "$(PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = nft ] || fail kmod-nft-delete-fail-active
+state nft-table
+NFT_DEL_FAIL=1 CTL_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-withdraw-fail
+grep -q '^ERROR: Kernel SNAT policy for map-wan6mape could not be withdrawn' "$TEST_TMP/kmod-err" || fail kmod-withdraw-fail-err
 state nft-table
 NFT_LIST_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail kmod-nft-state-unknown
 grep -q '^NFT delete' "$TEST_TMP/backend-order" && fail kmod-deleted-unverified-table
+# Unknown nft state: the policy may be the only SNAT, so it is kept.
+[ -f "$TEST_TMP/ctl-policy" ] || fail kmod-withdrew-without-proven-nft
 state nft-table
 NFT_DEL_RACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-nft-already-gone
 state
@@ -3075,8 +3101,20 @@ CTL_STATS_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.1
 grep -q '^ERROR: Kernel SNAT backend' "$TEST_TMP/kmod-err" || fail kmod-unloaded-err
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-unloaded
 state nft-table
-CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail kmod-set-fail
+CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-set-fail
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-set-fail
+grep -q '^ERROR: mape-snat-ctl could not set the kernel SNAT policy for map-wan6mape' "$TEST_TMP/kmod-err" || fail kmod-set-fail-err
+
+# active_backend: nft wins while its table exists; otherwise the kmod policy.
+state nft-table ctl-policy
+[ "$(PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = nft ] || fail active-both
+state ctl-policy
+[ "$(CTL_EIM_OK=1 PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = kmod-eim ] || fail active-kmod-eim
+[ "$(PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = kmod ] || fail active-kmod
+state
+[ "$(PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = none ] || fail active-none
+[ "$(NFT_LIST_FAIL=1 PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = unknown ] || fail active-nft-unknown
+[ "$(CTL_GET_FAIL=1 PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = unknown ] || fail active-kmod-unknown
 
 # snat_eim=1 must probe eim_hits= before touching ctl set or nft, and only
 # pass --eim when enabled.
@@ -3089,7 +3127,13 @@ grep -q '^NFT ' "$TEST_TMP/backend-order" && fail kmod-eim-unsupported-touched-n
 state nft-table
 CTL_EIM_OK=1 CTL_EIM_GET_OFF=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eim-readback-off
 grep -q '^ERROR: Kernel SNAT policy for map-wan6mape did not enable UDP Endpoint-Independent Mapping' "$TEST_TMP/kmod-err" || fail kmod-eim-readback-msg
-grep -q '^NFT ' "$TEST_TMP/backend-order" && fail kmod-eim-readback-touched-nft
+grep -q '^NFT delete' "$TEST_TMP/backend-order" && fail kmod-eim-readback-touched-nft
+[ -f "$TEST_TMP/nft-table" ] && [ ! -f "$TEST_TMP/ctl-policy" ] || fail kmod-eim-readback-left-both
+# Already on kmod (no nft table): the replaced policy is the only SNAT and stays.
+state ctl-policy
+CTL_EIM_OK=1 CTL_EIM_GET_OFF=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail kmod-eim-readback-off-kmod
+grep -q '^CTL del' "$TEST_TMP/backend-order" && fail kmod-eim-readback-withdrew-only-snat
+[ "$(PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = kmod ] || fail kmod-eim-readback-active
 state nft-table
 CTL_EIM_OK=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' || fail kmod-eim-apply
 grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 2000-2001 --reserve 1000 1001 --eim' "$TEST_TMP/backend-order" || fail kmod-eim-set-args
@@ -3116,6 +3160,11 @@ state ctl-policy
 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-nft
 [ "$(grep -n 'NFT -f -' "$TEST_TMP/backend-order" | cut -d: -f1)" -lt "$(grep -n 'CTL del --ifname map-wan6mape' "$TEST_TMP/backend-order" | cut -d: -f1)" ] || fail switchback-order
 [ -f "$TEST_TMP/nft-table" ] && [ ! -f "$TEST_TMP/ctl-policy" ] || fail switchback-final-state
+state ctl-policy
+NFT_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/nft-err" && fail switchback-nft-load-fail
+grep -q '^ERROR: nft could not load SNAT table jpipoe_wan6mape; the previous SNAT rules stay in effect' "$TEST_TMP/nft-err" || fail switchback-nft-load-fail-err
+grep -q '^CTL del' "$TEST_TMP/backend-order" && fail switchback-nft-load-fail-del
+[ -f "$TEST_TMP/ctl-policy" ] && [ ! -f "$TEST_TMP/nft-table" ] || fail switchback-nft-load-fail-state
 state ctl-policy
 CTL_JSON_SPACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-python-json
 [ ! -f "$TEST_TMP/ctl-policy" ] || fail switchback-python-json-left-policy
@@ -3205,7 +3254,7 @@ grep -q '^ERROR: Kernel SNAT policy for map-wan6mape remains' "$TEST_TMP/uninst-
 CTL_POL=0 PATH="$CTL_DIR2:$PATH" cmd_uninstall || fail clean-kmod-uninstall
 exit 0
 `, setup
-  .replace('sh /usr/libexec/jp-ipoe-map-nft', 'true')
+  .replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'true')
   .replaceAll('sh /usr/libexec/jp-ipoe-install-map', 'true') + `
 DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
 `);

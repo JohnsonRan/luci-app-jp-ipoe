@@ -1537,6 +1537,18 @@ refresh_snat_reservations() {
 	sh /usr/libexec/jp-ipoe-forward refresh_snat
 }
 
+# What actually maps new connections after a failed refresh, which can leave
+# the previous backend in place while jp_ipoe already holds the new settings.
+describe_active_snat() {
+	case "$(sh /usr/libexec/jp-ipoe-map-nft active "$MAPE_IFACE" "map-$MAPE_IFACE" 2>/dev/null)" in
+		nft) echo "nftables SNAT" ;;
+		kmod) echo "kernel module SNAT with UDP EIM off" ;;
+		kmod-eim) echo "kernel module SNAT with UDP EIM on" ;;
+		none) echo "no SNAT" ;;
+		*) echo "an SNAT backend that could not be determined (see the Status tab)" ;;
+	esac
+}
+
 # The boot service owns MAP autostart (auto=0). Remember only which netifd
 # instance we handled, never a configuration fingerprint or a saved prefix.
 netifd_instance() {
@@ -1677,7 +1689,7 @@ cmd_start() {
 	if [ "$1" != force ] && configuration_is_current >/dev/null 2>&1; then
 		uci commit jp_ipoe || { log_err "Failed to save JP IPoE settings."; return 1; }
 		refresh_snat_reservations >/dev/null || {
-			log_err "Settings unchanged, but the reserved IPv4 ports could not be applied to the running SNAT table. If Reserved IPv4 Ports cover every assigned port, free some first; otherwise use Force Reconnect / Repair."
+			log_err "Settings are saved but not applied to the running SNAT; new outbound connections use $(describe_active_snat). Fix the error above and apply again, or use Force Reconnect / Repair."
 			return 1
 		}
 		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }
