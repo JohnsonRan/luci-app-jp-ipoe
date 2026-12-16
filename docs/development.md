@@ -13,11 +13,12 @@ dependencies are `map`, `kmod-nft-nat`, `conntrack`, `ucode`,
 firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
-checks, executes `tests/snat-collision.py` and `tests/mss-clamp.sh` in isolated
-Linux network namespaces, and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK
-compile check without publishing release packages. Use an SDK matching the target firmware and
-configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
-SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
+checks, executes `tests/snat-collision.py`, `tests/mss-clamp.sh` and
+`tests/pppoe-return.sh` in isolated Linux network namespaces, and calls
+`openwrt-mape-snat`'s KVM VM workflow to test `tests/snat-backend-switch.py`
+with `REQUIRE_EIM=1`. For manual package builds, use an SDK matching the target
+firmware and configured package feeds. The supported runtime baseline is OpenWrt
+25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
 
 Copy this repository into `package/luci-app-jp-ipoe` in that SDK, then run
@@ -148,8 +149,13 @@ and stdout is `JP_IPOE_UNCHANGED=1`. Network/firewall/DHCP configuration is not
 rewritten and those services are not reloaded. The refresh exists because
 `dont_snat_to` is consumed by the SNAT helper at bringup and never written to
 UCI, so the comparison cannot see a changed reservation; a refresh failure (tunnel
-changed underneath, or no port left for outbound NAT) fails the Apply with an
-`ERROR:` line. `validate_config` rejects malformed reservation entries before any
+changed underneath, no port left for outbound NAT, or a backend switch that could
+not complete) fails the Apply. The helper's own `ERROR:` line names the cause; the
+setup then adds one that says the settings are saved but not applied and names the
+backend that maps new connections now (`jp-ipoe-map-nft active`, same precedence
+as the Status tab), instead of guessing a cause. Every failed Apply in LuCI also
+says the settings are saved but not fully in effect, because `jp_ipoe` is
+committed before the run. `validate_config` rejects malformed reservation entries before any
 write, since the only runtime symptom would be `INVALID_PORTSETS`. Anything
 unknown takes the full setup path. Keep the checker in sync with options the
 setup helpers write.
@@ -371,6 +377,12 @@ and fail closed if the running module or CLI is too old; `jp-ipoe-map-nft`
 passes `--eim` to `mape-snat-ctl set` only when `snat_eim` is `1` (preserving
 compatibility with older `mape-snat-ctl`), then verifies `mape-snat-ctl get
 --ifname` reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
+The switch is not a transaction. If the new policy cannot be kept (the EIM
+readback fails, or the `jpipoe_<cfg>` table cannot be removed) and that table is
+confirmed present, the helper withdraws the policy: the table still maps every new
+connection first, so this leaves no gap and restores the previous nft-only state.
+With no table, or an unreadable nft state, the policy may be the only SNAT and
+stays. A failed `nft -f` leaves the previous rules in place.
 Changing `snat_eim` takes effect hot via `refresh_snat_reservations` without
 restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` from `mape-snat-ctl get`
 and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If capability
@@ -580,9 +592,9 @@ From the repository root, with Node.js and POSIX `sh`/`awk` available:
 node tests/port-forwarding.cjs
 ```
 
-No npm dependencies are required. CI runs this suite first, then runs
-`tests/snat-collision.py` in Linux netns and the OpenWrt 25.12 SDK compile
-check.
+No npm dependencies are required. CI runs this suite first, then runs the Linux
+netns kernel checks and calls `openwrt-mape-snat`'s KVM kmod backend-switch
+workflow.
 The suite includes relay/server-mode startup, interface-role and firewall
 ownership guards, failure propagation, cleanup/retry, signal/lock ordering,
 PPPoE scoping and BMR-aware status. WAN6 cases cover default/custom name creation,
@@ -651,14 +663,16 @@ firewall enforcement, and strict `rp_filter=1` with `src_valid_mark=1`.
 
 `python3 tests/snat-backend-switch.py --ctl /path/to/mape-snat-ctl` needs a
 kernel with `mape_snat.ko` loaded (and `CONFIG_NFT_NUMGEN`), so it prints SKIP
-elsewhere and is not in CI. It runs the real helper's apply nft → kmod → nft and
-teardown in three namespaces. After each switch, a connection opened earlier
-must keep its mapped port, and new connections must use the configured
-backend: mape_snat's `selected` counter counts every new flow the module maps
-and none that nft maps. It also checks that a kernel policy installed beside
-the priority-0 `jpipoe_<cfg>` table maps no new flow, which is why the switch
-fails unless the table is confirmed gone. openwrt-mape-snat's `make vm-test`
-runs it in a KVM guest when `JP_IPOE_DIR` points at this checkout.
+on a plain host. It runs the real helper's apply nft → kmod → nft (including the
+UDP EIM toggle when `REQUIRE_EIM=1` is set) and teardown in three namespaces.
+After each switch, a connection opened earlier must keep its mapped port, and
+new connections must use the configured backend: mape_snat's `selected` counter
+counts every new flow the module maps and none that nft maps. It also checks
+that a kernel policy installed beside the priority-0 `jpipoe_<cfg>` table maps
+no new flow, which is why the switch fails unless the table is confirmed gone.
+`openwrt-mape-snat`'s `make vm-test` runs it in a KVM guest when `JP_IPOE_DIR`
+points at this checkout, and CI calls `openwrt-mape-snat`'s `vm-test.yml`
+reusable workflow with `REQUIRE_EIM=1`.
 
 ## Validation scope
 

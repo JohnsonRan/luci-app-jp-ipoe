@@ -143,6 +143,39 @@ remove_kmod_policy() {
 	[ $? -eq 1 ]
 }
 
+# A kernel policy that was set but cannot be kept. While the priority-0 nft
+# table exists it maps every new connection before the kmod hook (90), so
+# withdrawing the policy leaves no un-NATted gap and restores nft-only SNAT.
+# Without the table (or when its state is unknown) the policy may be the only
+# SNAT left, so it stays.
+withdraw_kmod_behind_nft() {
+	nft_table_state "$1" || return 0
+	remove_kmod_policy "$2" && return 0
+	echo "ERROR: Kernel SNAT policy for $2 could not be withdrawn; it stays installed behind nft SNAT." >&2
+	return 1
+}
+
+# The backend that maps new connections on <link> now: nft, kmod, kmod-eim,
+# none or unknown. The nft table wins while it exists (priority 0 < 90).
+active_backend() {
+	local get_out
+	nft_table_state "$(table_name "$1")"
+	case $? in
+		0) echo nft; return 0 ;;
+		2) echo unknown; return 0 ;;
+	esac
+	kmod_policy_state "$2"
+	case $? in
+		1) echo none; return 0 ;;
+		2) echo unknown; return 0 ;;
+	esac
+	get_out="$(mape-snat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
+	case " $get_out " in
+		*" eim=udp "*) echo kmod-eim ;;
+		*) echo kmod ;;
+	esac
+}
+
 apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
 	local nft_table range port index proto stats_out get_out
@@ -177,13 +210,17 @@ apply_rules() {
 		set -- set --ifname "$link" --ip "$snat_ip" --ports "$portsets"
 		[ -n "$DONT_SNAT_TO" ] && set -- "$@" --reserve "$DONT_SNAT_TO"
 		[ "$SNAT_EIM" = 1 ] && set -- "$@" --eim
-		mape-snat-ctl "$@" >/dev/null || return 1
+		mape-snat-ctl "$@" >/dev/null || {
+			echo "ERROR: mape-snat-ctl could not set the kernel SNAT policy for $link." >&2
+			return 1
+		}
 		if [ "$SNAT_EIM" = 1 ]; then
 			get_out="$(mape-snat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
 			case " $get_out " in
 				*" eim=udp "*) ;;
 				*)
 					echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping; reload kmod-mape-snat or reboot after upgrading." >&2
+					withdraw_kmod_behind_nft "$nft_table" "$link"
 					return 1
 					;;
 			esac
@@ -193,6 +230,7 @@ apply_rules() {
 		# that table exists it still translates every new connection first.
 		remove_nft_table "$nft_table" || {
 			echo "ERROR: Kernel SNAT policy is installed, but nft table $nft_table could not be removed; new connections still use nft SNAT." >&2
+			withdraw_kmod_behind_nft "$nft_table" "$link"
 			return 1
 		}
 		return 0
@@ -226,7 +264,11 @@ apply_rules() {
 		done
 		printf 'add rule inet %s srcnat ip protocol icmp icmp type echo-request oifname "%s" numgen inc mod %s vmap { %s }\n' "$nft_table" "$link" "$RANGETOTAL" "$RANGEMAP"
 		printf 'add rule inet %s srcnat ip protocol icmp icmp type != echo-request oifname "%s" snat ip to %s\n' "$nft_table" "$link" "$snat_ip"
-	} | nft -f - || return 1
+	} | nft -f - || {
+		# nft -f is one transaction: on failure the previous rules stay.
+		echo "ERROR: nft could not load SNAT table $nft_table; the previous SNAT rules stay in effect." >&2
+		return 1
+	}
 
 	# The new table already takes new connections; a policy left behind would
 	# take over again if the table is later removed without a teardown.
@@ -253,6 +295,9 @@ case "$1" in
 		;;
 	teardown)
 		teardown_rules "$2"
+		;;
+	active)
+		active_backend "$2" "$3"
 		;;
 	*)
 		exit 1
