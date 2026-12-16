@@ -32,5 +32,13 @@ stop_service() {
 	/usr/sbin/jp-ipoe-setup stop
 }
 
+# rc.common defaults shutdown() to stop, which would tear down MAP-E, wipe
+# wan6.ip6prefix (defeating boot prefix reuse), and write flash on every
+# normal reboot. boot() already runs its own stop/start sequence, and manual
+# `service jp_ipoe stop` still calls stop_service().
+shutdown() {
+	:
+}
+
 # No config reload trigger: rpcd's uci commit (LuCI Apply) emits config.change,
 # and a restart here would tear down MAP-E behind the explicit Apply run.

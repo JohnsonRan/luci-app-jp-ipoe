@@ -267,7 +267,7 @@ get_ipv6_prefix() {
 	network_get_subnet6 ip6 "$iface" || ip6=""
 	if [ -z "$ip6" ] && [ -n "$device" ]; then
 		ip6=$(ip -6 addr show dev "$device" scope global 2>/dev/null | \
-			awk '/inet6/ && !/::1/ {print $2; exit}')
+			awk '$1 == "inet6" && $2 !~ /^::1(\/|$)/ {print $2; exit}')
 	fi
 	if [ -z "$ip6" ]; then
 		log_err "No global IPv6 address found on $iface"
@@ -304,11 +304,12 @@ address_prefix64() {
 			if (total < 4)
 				exit 1
 
-			printf "%s:%s:%s:%s::/64\n",
-				(parts[1] == "" ? "0" : parts[1]),
-				(parts[2] == "" ? "0" : parts[2]),
-				(parts[3] == "" ? "0" : parts[3]),
-				(parts[4] == "" ? "0" : parts[4])
+			for (i = 1; i <= 4; i++) {
+				h = tolower(parts[i])
+				sub(/^0+/, "", h)
+				parts[i] = (h == "" ? "0" : h)
+			}
+			printf "%s:%s:%s:%s::/64\n", parts[1], parts[2], parts[3], parts[4]
 		}')
 	if [ -z "$p64" ]; then
 		log_err "Failed to calculate IPv6 /64 prefix from $ip6"
@@ -316,6 +317,15 @@ address_prefix64() {
 	fi
 
 	echo "$p64"
+}
+
+prefix64_matches() {
+	local a="$1" b="$2" na nb
+	case "$a" in ''|*[!0-9a-fA-F:/]*|*/*/*) return 1 ;; *:*/64) ;; *) return 1 ;; esac
+	case "$b" in ''|*[!0-9a-fA-F:/]*|*/*/*) return 1 ;; *:*/64) ;; *) return 1 ;; esac
+	na="$(log_err() { :; }; address_prefix64 "$a")" || return 1
+	nb="$(log_err() { :; }; address_prefix64 "$b")" || return 1
+	[ "$na" = "$nb" ]
 }
 
 ensure_wan_device_ipv6() {
@@ -404,8 +414,8 @@ ensure_wan6_ip6prefix() {
 	ip6prefix=$(get_ipv6_prefix "$wan6_iface" "$wan6_dev") || return 1
 
 	current_prefix=$(uci -q get network."$wan6_iface".ip6prefix 2>/dev/null)
-	if [ "$current_prefix" = "$ip6prefix" ]; then
-		log "$wan6_iface ip6prefix already set to $ip6prefix"
+	if prefix64_matches "$current_prefix" "$ip6prefix"; then
+		log "$wan6_iface ip6prefix already set to $current_prefix"
 		return 0
 	fi
 
@@ -1436,7 +1446,7 @@ wan6_profile_matches() {
 # Deliberately owned state only: runtime drift (SNAT table contents, routes,
 # forwarding data) is what Repair is for.
 configuration_is_current() (
-	local package changes section key value wan6_dev ipv6 prefix auto_start=""
+	local package changes section key value wan6_dev ipv6 prefix saved_prefix
 	local wan_zone networks peer legacy="" rule saved fresh suffix
 	# A probe that falls back to the full pipeline is not an error.
 	log() { :; }; log_err() { :; }
@@ -1455,7 +1465,8 @@ configuration_is_current() (
 	network_get_subnet6 ipv6 "$WAN6_IFACE" && [ -n "$ipv6" ] || return 1
 	prefix="$(get_ipv6_prefix "$WAN6_IFACE" "$wan6_dev")" || return 1
 	wan6_profile_matches || return 1
-	[ "$JP_IPOE_ENABLED" != 1 ] || auto_start=0
+	saved_prefix="$(uci -q get "network.$WAN6_IFACE.ip6prefix" 2>/dev/null)"
+	prefix64_matches "$saved_prefix" "$prefix" || return 1
 	[ "$AUTO" != 1 ] || apply_auto_params || return 1
 	peer="$BR_ADDR"
 	[ -n "$peer" ] || return 1
@@ -1463,9 +1474,7 @@ configuration_is_current() (
 	while read -r key value; do
 		option_matches "$key" "$value" || return 1
 	done <<EOF
-network.$WAN6_IFACE.ip6prefix $prefix
 network.$MAPE_IFACE interface
-network.$MAPE_IFACE.auto $auto_start
 network.$MAPE_IFACE.proto map
 network.$MAPE_IFACE.maptype map-e
 network.$MAPE_IFACE.peeraddr $peer
@@ -1535,6 +1544,16 @@ EOF
 # the live table in one nft transaction; no interface or service restarts.
 refresh_snat_reservations() {
 	sh /usr/libexec/jp-ipoe-forward refresh_snat
+}
+
+# network.<map>.auto only governs netifd autostart on boot/reload, so sync it
+# on the unchanged path without restarting WAN6 or MAP-E.
+sync_mape_autostart() {
+	local auto_start=""
+	[ "$JP_IPOE_ENABLED" != 1 ] || auto_start=0
+	option_matches "network.$MAPE_IFACE.auto" "$auto_start" && return 0
+	jp_ipoe_uci_set_or_delete_option network "$MAPE_IFACE" auto "$auto_start" || return 1
+	uci commit network || return 1
 }
 
 # What actually maps new connections after a failed refresh, which can leave
@@ -1623,6 +1642,27 @@ refresh_auto_prefix() {
 	wait_for_auto_prefix "$live"
 }
 
+# Cheap lock-free pre-check so routine WAN6 renewals and active Apply runs
+# do not queue on the global mutation lock unnecessarily. cmd_resume_mape
+# re-verifies every condition after acquiring the lock.
+resume_mape_needed() {
+	local wan6 mape previous current live saved
+	[ -f "$NETIFD_STATE" ] || return 1
+	read -r wan6 mape previous < "$NETIFD_STATE" || return 1
+	[ "$wan6" = "$1" ] && [ -n "$previous" ] || return 1
+	current="$(netifd_instance)" || return 1
+	jp_ipoe_config_load
+	[ "$JP_IPOE_ENABLED" = 1 ] && [ "$WAN6_IFACE" = "$wan6" ] && [ "$MAPE_IFACE" = "$mape" ] || return 1
+	if [ "$current" = "$previous" ]; then
+		[ "$AUTO" = 1 ] || return 1
+		live="$(boot_address_prefix)" || return 1
+		! boot_prefix_matches "$live" || return 1
+		saved="$(uci -q get "network.$wan6.ip6prefix" 2>/dev/null)" || return 1
+		! prefix64_matches "$saved" "$live" || return 1
+	fi
+	return 0
+}
+
 # A new netifd needs explicit up. In the same process only Auto may
 # reconfigure a running (or dependency-suspended) tunnel on a new /64.
 cmd_resume_mape() {
@@ -1693,6 +1733,7 @@ cmd_start() {
 			return 1
 		}
 		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }
+		sync_mape_autostart || { log_err "Failed to update MAP-E boot autostart setting."; return 1; }
 		record_netifd || true
 		log "IPoE configuration already matches the running setup; no restart needed."
 		printf 'JP_IPOE_UNCHANGED=1\n'
@@ -1898,14 +1939,27 @@ cleanup_locked() {
 run_locked() {
 	local rc
 	local holder=""
+	local reclaim="${LOCK_DIR}.reclaim"
+	local recheck rholder
 	local elapsed=0
 
 	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
 		holder="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
 		if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-			log "Breaking stale jp-ipoe lock left by dead PID $holder."
-			rm -rf "$LOCK_DIR"
-			continue
+			if mkdir "$reclaim" 2>/dev/null; then
+				echo "$$" > "$reclaim/pid" 2>/dev/null
+				recheck="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+				if [ "$recheck" = "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+					log "Breaking stale jp-ipoe lock left by dead PID $holder."
+					rm -rf "$LOCK_DIR"
+				fi
+				rm -rf "$reclaim"
+				continue
+			fi
+			rholder="$(cat "$reclaim/pid" 2>/dev/null)"
+			if [ -n "$rholder" ] && ! kill -0 "$rholder" 2>/dev/null; then
+				rm -rf "$reclaim"
+			fi
 		fi
 		if [ "$elapsed" -ge "$LOCK_WAIT_TIMEOUT" ]; then
 			log_err "Another jp-ipoe operation is already in progress (holder PID ${holder:-unknown}); aborting."
@@ -1941,7 +1995,7 @@ case "$1" in
 	stop)    run_locked cmd_stop ;;
 	uninstall) run_locked cmd_uninstall ;;
 	boot)    run_locked cmd_boot ;;
-	resume_mape) run_locked cmd_resume_mape "$2" ;;
+	resume_mape) ! resume_mape_needed "$2" || run_locked cmd_resume_mape "$2" ;;
 	status)  cmd_status ;;
 	resolve) cmd_resolve ;;
 	forward_list) sh /usr/libexec/jp-ipoe-forward list ;;

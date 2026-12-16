@@ -117,7 +117,7 @@ Parameters covers them.
 | **Liberal TCP Conntrack** | Stops the firewall from dropping out-of-window TCP packets, which can stall connections when flow offloading is on. Applies to the whole router without restarting MAP-E. Turning it off, or **Stop IPoE**, restores the kernel default. |
 
 All three PPPoE switches are off by default. Changing any switch or the active
-UDP exclusions restarts MAP-E on Apply. Reconnect existing sessions to change
+UDP exclusions restarts WAN6 and MAP-E on Apply. Reconnect existing sessions to change
 paths. **Route UDP via PPPoE** also moves UDP peer-to-peer traffic, such as
 BitTorrent. **Route Other Protocols via PPPoE** moves even IPsec sessions that
 would work over MAP-E with NAT-T. When using **Return PPPoE Inbound Replies via

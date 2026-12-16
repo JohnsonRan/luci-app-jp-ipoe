@@ -592,22 +592,22 @@ return view.extend({
 		o.optional = true;
 		o.placeholder = '2938 7088 10233';
 
-		o = s.option(form.Flag, 'udp_via_pppoe', _('Route UDP via PPPoE'), _('Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply.'));
+		o = s.option(form.Flag, 'udp_via_pppoe', _('Route UDP via PPPoE'), _('Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts WAN6 and MAP-E on Apply.'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'udp_pppoe_exclude_ports', _('UDP Ports Kept on MAP-E'), _('Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts MAP-E on Apply.'));
+		o = s.option(form.Value, 'udp_pppoe_exclude_ports', _('UDP Ports Kept on MAP-E'), _('Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts WAN6 and MAP-E on Apply.'));
 		o.default = '53 123 443';
 		o.placeholder = '53 123 443';
 		o.rmempty = false;
 		o.validate = validatePortList;
 		o.depends('udp_via_pppoe', '1');
 
-		o = s.option(form.Flag, 'other_via_pppoe', _('Route Other Protocols via PPPoE'), _('Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E.'));
+		o = s.option(form.Flag, 'other_via_pppoe', _('Route Other Protocols via PPPoE'), _('Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E.'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'reply_via_pppoe', _('Return PPPoE Inbound Replies via PPPoE'), _('Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E.'));
+		o = s.option(form.Flag, 'reply_via_pppoe', _('Return PPPoE Inbound Replies via PPPoE'), _('Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E.'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
