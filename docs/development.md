@@ -14,12 +14,11 @@ firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
 checks, executes `tests/snat-collision.py`, `tests/mss-clamp.sh` and
-`tests/pppoe-return.sh` in isolated Linux network namespaces, calls
+`tests/pppoe-return.sh` in isolated Linux network namespaces, and calls
 `openwrt-mape-snat`'s KVM VM workflow to test `tests/snat-backend-switch.py`
-with `REQUIRE_EIM=1`, and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK
-compile check without publishing release packages. Use an SDK matching the target firmware and
-configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
-SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
+with `REQUIRE_EIM=1`. For manual package builds, use an SDK matching the target
+firmware and configured package feeds. The supported runtime baseline is OpenWrt
+25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
 
 Copy this repository into `package/luci-app-jp-ipoe` in that SDK, then run
@@ -594,8 +593,8 @@ node tests/port-forwarding.cjs
 ```
 
 No npm dependencies are required. CI runs this suite first, then runs the Linux
-netns kernel checks, calls `openwrt-mape-snat`'s KVM kmod backend-switch
-workflow, and runs the OpenWrt 25.12 SDK compile check.
+netns kernel checks and calls `openwrt-mape-snat`'s KVM kmod backend-switch
+workflow.
 The suite includes relay/server-mode startup, interface-role and firewall
 ownership guards, failure propagation, cleanup/retry, signal/lock ordering,
 PPPoE scoping and BMR-aware status. WAN6 cases cover default/custom name creation,
