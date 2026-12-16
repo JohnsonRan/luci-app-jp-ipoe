@@ -1,255 +1,243 @@
 # luci-app-jp-ipoe
 
-Configure Japan NTT IPoE **MAP-E** connections from OpenWrt's LuCI interface.
-Use IPv4 over IPv6, check connection status, and set up inbound IPv4 or IPv6
-access to devices on your LAN.
+Use IPv4 over NTT IPoE (MAP-E) on OpenWrt, set up from LuCI. Choose your WAN
+port, click **Save & Apply**, and the app configures WAN6, the MAP-E tunnel,
+LAN IPv6 and the firewall for you.
 
-- [Requirements](#requirements)
-- [Install](#install)
-- [First setup](#first-setup)
-- [Everyday use](#everyday-use)
-- [Port forwarding](#port-forwarding)
-- [Troubleshooting](#troubleshooting)
-- [Known limitations](#known-limitations)
+- Finds the MAP-E parameters for OCN Virtual Connect and v6プラス automatically.
+- Shows the tunnel state, your public IPv4 address and your assigned ports.
+- Forwards IPv4 ports from your assigned range, and opens IPv6 ports, to LAN
+  devices.
+- Available in English, Japanese and Simplified Chinese.
 
-## Requirements
+**Contents:** [Before you start](#before-you-start) ·
+[Install](#install) · [Quick start](#quick-start) · [Settings](#settings) ·
+[Buttons](#buttons) · [How it behaves](#how-it-behaves) ·
+[Port forwarding](#port-forwarding) · [Troubleshooting](#troubleshooting) ·
+[Limitations](#limitations)
 
-- OpenWrt 25.12+ or SNAPSHOT (`apk`, **Linux 6.12 or newer**, fw4/nftables, ucode and LuCI).
-- A compatible shared-IPv4 MAP-E service. Automatic parameter lookup includes
-  **OCN Virtual Connect** (every published rule, including the newer `/39`
-  and `/40` blocks) and **v6プラス (JPNE)** rule data. The bundled table also
-  carries **IPv6オプション (BIGLOBE)** rules, which have not been tested on a
-  live line.
+## Before you start
 
-Check the IPv4-over-IPv6 service used by your ISP, not just its retail brand.
-Other MAP-E services require matching manual parameters and are not covered by
-this automatic lookup. **DS-Lite and provider-specific static IPv4 IPoE
-connections are not supported.**
+| Service | Automatic setup |
+| --- | --- |
+| OCN Virtual Connect | Yes, for every published rule, including the newer `/39` and `/40` blocks |
+| v6プラス (JPNE) | Yes |
+| IPv6オプション (BIGLOBE) | Rules included, but not yet tested on a live line |
+| Other MAP-E services | Enter the parameters manually |
+| DS-Lite, static IPv4 over IPoE | Not supported |
+
+Check which IPv4-over-IPv6 service your ISP actually uses, not just its brand
+name.
+
+You need OpenWrt 25.12 or newer (or SNAPSHOT) with Linux 6.12 or newer.
 
 ## Install
 
-Build this app into the firmware image. Copy the repository into
-`package/luci-app-jp-ipoe` in the OpenWrt source tree and select
-`CONFIG_PACKAGE_luci-app-jp-ipoe=y`. Run `make defconfig` before building.
-The package selects `map`, `kmod-nft-nat`, `conntrack`, `ucode` and the
-`uloop`, `ubus` and `rtnl` ucode modules. They are required, not optional
-runtime extras. For a Japanese or Simplified Chinese interface, also select
-`luci-i18n-jp-ipoe-ja` or `luci-i18n-jp-ipoe-zh-cn`.
+Build the app into your firmware image:
 
-The image includes the patched `/lib/netifd/proto/map.sh`. Keep a local
-backup and LAN access when changing firmware. After boot, open **Network →
-JP IPoE**. See [development notes](docs/development.md#build-packages)
-for SDK builds.
+1. Copy this repository to `package/luci-app-jp-ipoe` in the OpenWrt source
+   tree.
+2. Select `luci-app-jp-ipoe`. For a translated interface, also select
+   `luci-i18n-jp-ipoe-ja` or `luci-i18n-jp-ipoe-zh-cn`. The packages it needs
+   are selected automatically.
+3. Run `make defconfig`, build and flash the image, then open
+   **Network → JP IPoE**.
 
-## First setup
+The app replaces OpenWrt's MAP protocol handler with a patched copy, and puts
+the original back when it is removed. To build with the SDK instead, see the
+[development guide](docs/development.md#build-packages).
 
-**Back up your configuration and keep local LAN access to the router.** Apply
-changes WAN6, LAN IPv6 settings, firewall membership and PPPoE route priority,
-and adds a TCP MSS clamp for the tunnel; it can interrupt IPv4 and IPv6
-connectivity.
+## Quick start
 
-1. Open **Network → JP IPoE → Configuration**. Under **Basic Settings**, select
-   the correct **WAN Device** and **WAN6 Interface**. Choose an existing DHCPv6
-   interface or enter a new name (default: `wan6`). A missing interface is
-   created on Apply; an existing interface using another protocol will not be
-   overwritten.
-2. Under **MAP-E Parameters**, enable **Auto Parameters** for OCN Virtual
-   Connect or v6plus. It is off by default. Keep **Use Legacy MAP** enabled.
-3. Set **LAN IPv6 Relay** to match your line:
-   - **Enabled** for a `/64` without prefix delegation (PD).
-   - **Disabled** when your ISP delegates a prefix and you want normal LAN IPv6
-     server mode. A delegated `/56` or `/60` can be normal.
-4. Enable **Enable at Boot** if you want setup to run during router startup.
-   It is off by default.
-5. If WAN6 already has a global IPv6 address, **Preview Parameters** lets you
-   check the detected values without applying network changes.
-6. Click **Save & Apply**. A progress dialog shows the elapsed time and the
-   current setup step until the result is known.
+> **Back up your configuration and keep a LAN connection to the router.**
+> Applying changes the WAN6, LAN IPv6, firewall and PPPoE settings and can
+> interrupt IPv4 and IPv6 for a few minutes.
 
-A successfully configured WAN6 interface is kept after a later MAP-E failure
-or Stop, so it can be reused on the next Apply.
+1. Under **Basic Settings**, choose the **WAN Device** that is connected to your
+   ONU or home gateway, and the **WAN6 Interface**: an existing DHCPv6
+   interface, or a new name such as `wan6`.
+2. Set **LAN IPv6 Relay**. Turn it on if your line provides only a `/64`
+   (no prefix delegation). Turn it off if a prefix such as a `/56` or `/60` is
+   delegated.
+3. Under **MAP-E Parameters**, turn on **Auto Parameters** and leave
+   **Use Legacy MAP** on.
+4. Optionally, turn on **Enable at Boot** to connect after every reboot.
+5. Click **Save & Apply**. Setup can take a few minutes while WAN6 gets an IPv6
+   address. A dialog shows the progress.
 
-On the **Status** tab, check that WAN6 has global IPv6, **MAP-E Tunnel** shows
-**Connected**, and a public IPv4 address and assigned port ranges are shown.
-Then test Internet access from a LAN device. A connected interface alone does
-not prove connectivity.
+Then open the **Status** tab. **MAP-E Tunnel** should show **Connected**, with a
+public IPv4 address and assigned port ranges. Finally, open a website from a
+LAN device: a connected tunnel alone does not prove that traffic flows.
 
-### Manual settings
+Once WAN6 has an IPv6 address, **Preview Parameters** shows the values that Auto
+Parameters will use, without changing anything.
 
-If automatic lookup does not cover your line, disable **Auto Parameters** and
-enter the BR address and complete MAP-E parameters supplied by your provider,
-ISP router, or the [MAP-E calculator](http://ipv4.web.fc2.com/map-e.html).
-That calculator reports some newer OCN prefixes as unsupported
-(`未対応のプレフィックス`); **Auto Parameters** covers them.
-The preset numeric values are OCN-oriented, not universal defaults.
+## Settings
 
-In manual mode the **BR Address**, **IPv4 Prefix** and **IPv6 Prefix**
-are required; the form and Apply refuse to run without them, because the
-numeric defaults alone produce a rule that only fails inside netifd.
+### Basic Settings
 
-Leave **MAP-E Interface** as `wan6mape` unless you need another name (at most
-11 letters, digits or underscores, because the kernel device is `map-<name>`).
-The settings below are under **Advanced Settings**.
-**Reserved IPv4 Ports** excludes space-separated ports from outbound NAT; it
-does not open them for inbound access. Port Forwarding manages its own
-reservations, so you do not need to copy its ports into this field.
-
-**SNAT Backend** defaults to `nft` (weighted nftables rotation across `pool_*`
-chains). When the optional companion packages `kmod-mape-snat` and
-`mape-snat-ctl` ([openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat))
-are installed and loaded, you can switch to `kmod` (`mape_snat`) for cross-block
-kernel port search; switching takes effect on Apply without restarting MAP-E,
-and `nft` remains the safe default if the module is unavailable.
-
-### Optional tuning
-
-**Route UDP via PPPoE** (off by default) sends new LAN IPv4 UDP flows, such as
-games and voice, through your PPPoE interface while TCP stays on MAP-E. It
-helps when MAP-E is congested (often in the evening) and PPPoE is not. UDP also
-gets a whole public IPv4 address, so its source port is usually kept instead of
-rotating through the shared MAP-E ranges. **UDP Ports Kept on MAP-E** (default `53 123 443`) keeps DNS,
-NTP and QUIC on MAP-E so web and video downloads keep IPoE bandwidth. It needs
-exactly one PPPoE interface in the WAN firewall zone. If PPPoE is down, the
-flows fall back to MAP-E. Changing either option restarts MAP-E on Apply;
-already open UDP flows keep their path until they expire. Peer-to-peer apps
-that use UDP (BitTorrent uTP) also move to PPPoE.
-
-**Liberal TCP Conntrack** (off by default) sets
-`net.netfilter.nf_conntrack_tcp_be_liberal=1`. With flow offloading, conntrack
-can mark valid out-of-window TCP packets invalid, and fw4 then drops them,
-which shows up as stalled connections. It is a router-wide setting, applied
-without restarting MAP-E. Stop, or turning it off, restores the kernel default.
-
-## Everyday use
-
-| Control | When to use it |
+| Setting | What it does |
 | --- | --- |
-| **Save & Apply** | Save and apply settings. If settings and the locally checked running state already match, no restart is needed. Otherwise, setup runs again in the background (it can take a few minutes while waiting for WAN6); a progress dialog shows the current step, then the result, including why the MAP-E interface failed to come up. Leaving the page does not stop the setup. |
-| **Force Reconnect** | Save the settings and rebuild a connection that appears configured but does not work. Asks for confirmation. **This interrupts traffic.** Runs in the background like Apply. |
-| **Stop IPoE** | Stop the managed IPoE setup after confirmation. WAN6 and IPv6 forwarding rules are kept. This is not a restoration of your previous network configuration. |
-| **Status** | Inspect the tunnel state, public IPv4 address, assigned ports, WAN6 address, SNAT backend and PPPoE fallback priority. |
+| **Enable at Boot** | Connects automatically when the router starts. Off by default. |
+| **WAN Device** | The port connected to the ONU or home gateway. |
+| **WAN6 Interface** | The DHCPv6 interface for the line. A missing interface is created on Apply. An interface that uses another protocol is never converted. |
+| **MAP-E Interface** | The tunnel interface name. Keep `wan6mape` unless that name is taken (up to 11 letters, digits or underscores). |
+| **LAN IPv6 Relay** | Relays IPv6 to the LAN for a `/64`-only line. Turn it off to use normal server mode when a prefix is delegated. |
 
-With **Enable at Boot** on, the plugin starts MAP-E explicitly after WAN6
-is ready and restores it after a separate network service restart. With
-**Auto Parameters** also on, a supported change of the WAN6 /64 triggers
-automatic MAP-E recalculation and verification without another Apply, even
-during normal operation. The tunnel may briefly reconnect and the public
-IPv4 address and assigned ports can change. Manual parameters are never
-rewritten by this recovery. If the new prefix is unsupported or cannot be
-verified, check the system log. A renewal does not restart a manually
-stopped tunnel.
+### MAP-E Parameters
 
-To prevent boot-time setup, disable **Enable at Boot**, apply that setting,
-then stop IPoE. Stopping or uninstalling does not restore all previous settings;
-keep your configuration backup.
+| Setting | What it does |
+| --- | --- |
+| **Use Legacy MAP** | Required for OCN Virtual Connect and v6プラス. |
+| **Auto Parameters** | Looks up the parameters for your WAN6 prefix. Off by default. |
+| Manual fields | Shown when Auto Parameters is off. **BR Address**, **IPv4 Prefix** and **IPv6 Prefix** are required. The other fields are preset to OCN's values. |
 
-PPPoE is given a lower route priority when present. During boot, or when WAN6
-needs recovery, PPPoE may be stopped and WAN6 restarted. Stopped PPPoE interfaces
-are restored on a best-effort basis after the operation returns, whether setup
-succeeds or fails. After an interrupted operation or a failed restoration,
-check whether your PPPoE backup needs starting in **Network → Interfaces**.
+Get manual parameters from your provider, your ISP's router or the
+[MAP-E calculator](http://ipv4.web.fc2.com/map-e.html). The calculator marks
+some newer OCN prefixes as unsupported (`未対応のプレフィックス`); Auto
+Parameters covers them.
 
-The **Status** tab also shows system conntrack usage and cumulative failure/
-eviction counters. These cover the whole router, not just MAP-E, and do not
-measure your assigned port usage or Internet packet loss. Compare successive
-readings when troubleshooting; **Unavailable** means inspection failed, not zero.
+### Advanced Settings
+
+| Setting | What it does |
+| --- | --- |
+| **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. Keep **nftables** unless you installed the optional kernel module from [openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat). Switching does not restart MAP-E. |
+| **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
+| **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection while TCP stays on MAP-E. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
+| **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
+| **Liberal TCP Conntrack** | Stops the firewall from dropping out-of-window TCP packets, which can stall connections when flow offloading is on. Applies to the whole router without restarting MAP-E. Turning it off, or **Stop IPoE**, restores the kernel default. |
+
+Changing either UDP option restarts MAP-E on Apply. UDP connections that are
+already open keep their path until they expire. Peer-to-peer apps that use UDP,
+such as BitTorrent, also move to PPPoE.
+
+## Buttons
+
+| Button | Use it to |
+| --- | --- |
+| **Save & Apply** | Save and apply your settings. If nothing changed and the tunnel is up, nothing restarts. Leaving the page does not stop a setup that is running. |
+| **Force Reconnect** | Save your settings and rerun the full setup when the tunnel looks connected but traffic fails. **This interrupts traffic.** |
+| **Stop IPoE** | Stop MAP-E. WAN6 and IPv6 forwarding rules are kept. This does not restore the network settings you had before installing the app. |
+
+To stop connecting at boot, turn off **Enable at Boot**, click
+**Save & Apply**, then click **Stop IPoE**.
+
+## How it behaves
+
+- **WAN6 prefix changes.** With **Enable at Boot** and **Auto Parameters** on,
+  the app follows a new WAN6 `/64` without another Apply. The tunnel briefly
+  reconnects, and your public IPv4 address and ports can change. Manual
+  parameters are never rewritten. If the new prefix is not supported, the
+  system log says so.
+- **Network restarts.** With **Enable at Boot** on, the tunnel comes back on its
+  own. A tunnel you stopped stays stopped.
+- **PPPoE backup.** An existing PPPoE connection stays as a lower-priority
+  backup. During boot or WAN6 recovery it may be stopped briefly and then
+  started again. If it stays down, start it in **Network → Interfaces**.
+- **Large TCP packets.** The app clamps the TCP MSS on the tunnel so that pages
+  do not hang on oversized packets.
+- **Stop and uninstall** do not undo every change. Keep your configuration
+  backup. WAN6 stays configured after Stop or a failed setup, so the next Apply
+  can reuse it.
+- **Connection Tracking** on the Status tab counts for the whole router and adds
+  up over time. Compare readings over time; **Unavailable** means the value
+  could not be read, not zero.
 
 ## Port forwarding
 
-Open **Port Forwarding**, choose **IPv4**, **IPv6**, or **IPv4 + IPv6**, then
-select a device or enter its address manually. Targets must be directly on the
-main `lan` network. IPv4 checks both subnet membership and the current route;
-a destination routed through another gateway or interface is rejected.
+MAP-E shares one public IPv4 address between several customers, so inbound IPv4
+works only on the ports assigned to you. The **Port Forwarding** tab lists them.
+IPv6 needs no translation: the tab only opens the port in the firewall.
 
-The device picker fills current addresses; **it does not bind a rule to a MAC
-address or follow address changes**. Prefer stable addresses, such as a DHCP
-reservation for IPv4, and verify the destination before adding a rule.
+Before you add a rule:
 
-**Secure the service before exposing it to the Internet.** Test from outside
-your LAN. Local checks and an **Active** status do not prove that the
-service is reachable or audit every custom firewall rule.
+- **Secure the service.** It will be reachable from the Internet.
+- Give the device a fixed address, such as a DHCP reservation. Choosing a device
+  only fills in its current addresses; the rule does not follow the device.
+- Stop and disable UPnP (`miniupnpd`) before you use IPv4 forwarding.
 
 ### IPv4
 
-1. Ensure MAP-E is up.
-2. Enter the LAN device's service port and choose TCP, UDP, or both.
-3. Leave the external port empty to select an assigned MAP-E port automatically,
-   or enter one from your assigned ranges.
-4. Connect using the MAP-E **public IPv4 address and external port**. The
-   device's internal service port does not need to be in the assigned ranges.
+1. Check that the Status tab shows **MAP-E Tunnel: Connected**.
+2. Choose **IPv4**, pick the device or type its LAN address, then enter the
+   **Service Port** and protocol. The device must be directly on the main LAN
+   subnet.
+3. Leave **External Port** empty to use a free assigned port, or enter one of
+   your assigned ports.
+4. From outside, connect to your **public IPv4 address and the external port**.
+   The service port on the device does not need to be an assigned port.
 
-- Stop and disable UPnP (`miniupnpd`) before creating or activating IPv4 rules.
-- Adding or deleting rules does not restart MAP-E or clear existing connections.
-- Saved rules survive restarts. Stopping MAP-E withdraws active IPv4 forwarding,
-  but keeps saved rules. If the public IPv4 address, port allocation or LAN
-  changes, incompatible rules stay inactive; delete and recreate them.
-- NAT loopback/reflection is not provided. A test from inside your LAN may fail
-  even when outside access works.
+Rules survive reboots, and stopping MAP-E pauses them. If your public IPv4
+address, port allocation or LAN changes, affected rules become **Inactive**;
+delete and recreate them.
 
 ### IPv6
 
-IPv6 adds a firewall allowance, not NAT or port translation. Connect directly
-to the **device's global IPv6 address and service port**, for example
-`[2001:db8::10]:8080` (replace this documentation address with the real address).
-WAN6 must be up, but MAP-E need not be. The destination must be directly
-reachable through `lan`, not a router address, link-local/ULA address, or a
-host behind another gateway.
+1. Choose **IPv6**, then enter the device's global IPv6 address and the service
+   port.
+2. From outside, connect to that address and port, for example
+   `[2001:db8::10]:8080`.
 
-**IPv6 rules survive MAP-E stop, reboot and plugin uninstall.** Delete them
-explicitly in this tab or **Network → Firewall → Traffic Rules**; their names
-start with `jp_ipoe6_`. Recreate a rule if the device's IPv6 address changes.
+WAN6 must be up; MAP-E does not have to be. The address must belong to a device
+on the LAN, not the router, and must not be a link-local or ULA address.
 
-### Failed or partial updates
+**IPv6 rules stay after Stop, reboots and uninstalling the app.** Delete them in
+the tab or under **Network → Firewall → Traffic Rules** (their names start with
+`jp_ipoe6_`). Recreate a rule when the device's IPv6 address changes.
 
-**IPv4 + IPv6 creates two independent rules.** If only one succeeds, keep it
-and add only the missing family rather than blindly retrying both.
+### Good to know
 
-If an add/delete operation fails, forwarding may remain active. Review the
-list and retry removal; an error or **state unavailable** is not proof that
-access is closed. Deleting a rule does not necessarily end existing connections,
-and other firewall rules may still allow access.
+- **IPv4 + IPv6** adds two separate rules, IPv4 first. If IPv4 fails, IPv6 is
+  not added. Check the list and add only what is missing.
+- Adding or deleting rules does not restart MAP-E or drop other connections.
+  Deleting a rule does not close connections that are already open, and other
+  firewall rules may still allow access.
+- After a failed operation, or a rule showing **Firewall state unavailable**,
+  the port may still be open. Check the list and delete the rule again.
+- An **Active** rule does not prove that the service is reachable. NAT loopback
+  is not provided, so test from outside your LAN, for example over mobile data.
 
 ## Troubleshooting
 
-Over SSH, start with these read-only checks:
+Two read-only commands over SSH show most problems:
 
 ```sh
 jp-ipoe-setup status
 logread -e jp-ipoe
 ```
 
-| Symptom | What to check |
+| Symptom | What to try |
 | --- | --- |
-| JP IPoE menu is missing | Refresh LuCI or log out and back in after installation. |
-| WAN6 has no global IPv6 | Check the WAN device, DHCPv6 interface and logs. Setup handles the NTT DUID-LL client ID automatically. If PPPoE recovery failed, check its interface state too. |
-| Preview cannot resolve parameters | WAN6 must already have global IPv6. If it does, your prefix may be outside the bundled lookup; obtain matching manual parameters. |
-| MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
-| On MediaTek vendor firmware, LAN IPv4 downloads stall after a few dozen KB | Check `logread` for `MediaTek HNAT`. The global switch cannot offload MAP-E and DS-Lite together. Setup skips it if DS-Lite is active; the last MAP-E teardown resets a package-managed switch to DS-Lite mode. |
-| LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
-| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check `nft list table inet fw4` for both `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`; if not, use **Force Reconnect**. |
-| Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
-| Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
+| JP IPoE is missing from the menu | Reload LuCI, or log out and in again. |
+| WAN6 gets no IPv6 address | Check the **WAN Device** and **WAN6 Interface**, then the system log. If you use a PPPoE backup, check that it is up too. |
+| **Preview Parameters** finds nothing | WAN6 needs a global IPv6 address first. If it has one, your prefix is not in the built-in list; enter the parameters manually. |
+| The tunnel is connected but IPv4 does not work | Check **Use Legacy MAP**, the BR address, the assigned ports and that the MAP-E interface is in the WAN firewall zone. Wrong or incomplete manual parameters are the usual cause. |
+| Some HTTPS sites hang while others load | `nft list table inet fw4` should list `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`. If not, use **Force Reconnect**. |
+| LAN devices get no IPv6 | Check whether your line delegates a prefix, and set **LAN IPv6 Relay** to match. |
+| Games lag in the evening but not during the day | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8`. If only MAP-E jitters, turn on **Route UDP via PPPoE**. |
+| On MediaTek vendor firmware such as GL.iNet, downloads stall after a few dozen KB | Search the log for `MediaTek HNAT`. Its hardware offload handles MAP-E or DS-Lite, not both, and the app leaves it alone while DS-Lite is active. |
+| A forwarded service is unreachable | Check the address, that the service is listening and the device's own firewall. Use an assigned external port for IPv4 and the device's current global address for IPv6. Test from outside the LAN. |
 
-Use **Force Reconnect** if the settings are correct but the connection
-is stuck. It interrupts traffic; it is not an Internet connectivity test.
+If the settings are right but the connection is stuck, use
+**Force Reconnect**. It interrupts traffic and is not a connectivity test.
 
-## Known limitations
+## Limitations
 
-- MAP-E shares an IPv4 address: you can use only your assigned external ports,
-  not arbitrary ports such as 80 or 443.
-- Outbound allocation uses all assigned port ranges, excluding reservations.
-  A selected range can still fill while another has free ports, so this is not
-  a guarantee against packet loss under load.
-- Connections from the same local source port to different destinations may
-  receive different external ports; endpoint-independent NAT is not guaranteed.
-- Local checks do not certify end-to-end service availability. Test your own
-  line and exposed services; see [validation scope](docs/development.md#validation-scope)
-  for what automated tests cover.
+- Inbound IPv4 works only on your assigned ports, not on ports such as 80 or
+  443.
+- Outgoing connections use all your assigned ports, but one range can fill up
+  while another still has room, so heavy use can still drop connections.
+- Connections from the same local port can leave from different public ports.
+  Some games and peer-to-peer apps expect the same port every time.
+- The app's checks run on the router and cannot prove that a service is
+  reachable from the Internet. See
+  [validation scope](docs/development.md#validation-scope) for what the
+  automated tests cover.
 
 ## Development and credits
 
-For architecture, command reference, SDK builds and tests, see the
-[development guide](docs/development.md). Coding-agent constraints live in
+The [development guide](docs/development.md) covers the architecture, command
+reference, SDK builds and tests. Coding-agent constraints live in
 [CLAUDE.md](CLAUDE.md).
 
 Thanks to [fakemanhk/openwrt-jp-ipoe](https://github.com/fakemanhk/openwrt-jp-ipoe)
