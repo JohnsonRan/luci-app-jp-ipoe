@@ -28,6 +28,9 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Manual mode (`auto=0`) requires `br_addr`, `ipaddr` and `ip6prefix`: mapcalc skips a rule without prefixes, so `validate_config` and the form (`rmempty=false`) both refuse before any write.
 - A new option goes in `root/etc/config/jp_ipoe`, `config.sh` and `config.js`. If setup writes something from it, also compare it in `configuration_is_current`. If it is only consumed at runtime (like `dont_snat_to` by the SNAT helper), validate it in `validate_config` and make sure the unchanged path re-applies it (`refresh_snat_reservations`), or Apply silently does nothing.
 
+**MAP rule data**
+- `mape-rules` is one aligned BMR per line (`<v6>/<len> <v4>/<len> <ea> <psid> <offset> <br>`); the longest prefix wins and no rule may contain another (the regression test enforces both). Callers eval `resolve` output, so keep the per-field validation in its awk.
+
 **Start / stop**
 - `start` first runs `configuration_is_current`, which compares owned UCI state, interface/odhcpd liveness, the running MAP rule against a fresh `mapcalc`, and whether the SNAT table exists. A match only commits `jp_ipoe`, rebuilds the live SNAT table from the current reservations (`jp-ipoe-forward refresh_snat`, one nft transaction, failure fails the Apply) and prints `JP_IPOE_UNCHANGED=1`, with no service reloads or network/firewall/DHCP writes. Runtime drift is what `repair` (forced stop+start) is for. `boot` also bypasses the shortcut. No persisted success fingerprint.
 - LuCI never runs `start`/`repair` in the foreground: rpcd `file.exec` SIGKILLs at its exec timeout (30s stock) and LuCI's XHR gives up at 20s, while a full setup waits minutes for WAN6. LuCI calls `apply`/`apply_repair` (detached, log in `/tmp/jp-ipoe-apply.log`) and polls read-only `apply_status` until a `JP_IPOE_APPLY_RC=<n>` line appears.
@@ -51,6 +54,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 **Patched `map.sh`**
 - Keep the `JP_IPOE_PATCH_VERSION=` marker; install/restore depend on it.
 - MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Listener failure is not timeout: unwind and report `CE_DAD_LISTENER_FAILED`. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
+- Setup and teardown delete only this map's stock `/var/run/map-portsets/{,chains/}map-<cfg>.nft` (fw4 would load stock SNAT beside `jpipoe_<cfg>`). Only the configured MAP-E/WAN6 pair may enable the vendor `mtkhnat` `mape_toggle` before publishing. Skip if DS-Lite is active or pending. Restore only a package-owned switch after the last MAP-E teardown; a failed write warns but does not fail setup.
 - Live prerm calls locked `uninstall` directly, not init stop (rc.common masks errors). After guarded stop, remove the netifd MAP object and wait for its disappearance from a valid dump; `up=false` alone is not teardown completion. Clean/check the owned SNAT table before restoring the handler. Keep this package-only barrier out of normal stop/boot.
 - Even if uninstall cleanup fails, prerm restores the stock backup atomically or withdraws the owned handler, because apk can purge helpers anyway; report partial state and return failure. Image-root hooks must not stop host services. Never touch foreign handlers or backups.
 
@@ -59,6 +63,9 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Do not force single-port preservation.
 - Recreate the nft table in one nft transaction.
 - Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`.
+
+**MSS clamping**
+- Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.
 
 **UDP via PPPoE / liberal TCP conntrack**
 - Both are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.

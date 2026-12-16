@@ -16,7 +16,10 @@ access to devices on your LAN.
 
 - OpenWrt 25.12+ or SNAPSHOT (`apk`, **Linux 6.12 or newer**, fw4/nftables, ucode and LuCI).
 - A compatible shared-IPv4 MAP-E service. Automatic parameter lookup includes
-  **OCN Virtual Connect** and **v6プラス (JPNE)** rule data.
+  **OCN Virtual Connect** (every published rule, including the newer `/39`
+  and `/40` blocks) and **v6プラス (JPNE)** rule data. The bundled table also
+  carries **IPv6オプション (BIGLOBE)** rules, which have not been tested on a
+  live line.
 
 Check the IPv4-over-IPv6 service used by your ISP, not just its retail brand.
 Other MAP-E services require matching manual parameters and are not covered by
@@ -28,8 +31,9 @@ connections are not supported.**
 Build this app into the firmware image. Copy the repository into
 `package/luci-app-jp-ipoe` in the OpenWrt source tree and select
 `CONFIG_PACKAGE_luci-app-jp-ipoe=y`. Run `make defconfig` before building.
-The package selects `map`, `conntrack`, `ucode` and the `uloop`, `ubus`
-and `rtnl` ucode modules. They are required, not optional runtime extras.
+The package selects `map`, `kmod-nft-nat`, `conntrack`, `ucode` and the
+`uloop`, `ubus` and `rtnl` ucode modules. They are required, not optional
+runtime extras.
 
 The image includes the patched `/lib/netifd/proto/map.sh`. Keep a local
 backup and LAN access when changing firmware. After boot, open **Network →
@@ -39,8 +43,9 @@ for SDK builds.
 ## First setup
 
 **Back up your configuration and keep local LAN access to the router.** Apply
-changes WAN6, LAN IPv6 settings, firewall membership and PPPoE route priority;
-it can interrupt IPv4 and IPv6 connectivity.
+changes WAN6, LAN IPv6 settings, firewall membership and PPPoE route priority,
+and adds a TCP MSS clamp for the tunnel; it can interrupt IPv4 and IPv6
+connectivity.
 
 1. Open **Network → JP IPoE → Configuration**. Select the correct **WAN Physical
    Device** and **IPv6 WAN Interface Name**. Choose an existing DHCPv6 interface
@@ -70,6 +75,8 @@ access from a LAN device. An `up` interface alone does not prove connectivity.
 If automatic lookup does not cover your line, disable **Auto Parameters** and
 enter the BR address and complete MAP-E parameters supplied by your provider,
 ISP router, or the [MAP-E calculator](http://ipv4.web.fc2.com/map-e.html).
+That calculator reports some newer OCN prefixes as unsupported
+(`未対応のプレフィックス`); **Auto Parameters** covers them.
 The preset numeric values are OCN-oriented, not universal defaults.
 
 In manual mode the **BR Address**, **IPv4 Prefix (ipaddr)** and **IPv6 Prefix**
@@ -211,7 +218,9 @@ logread -e jp-ipoe
 | WAN6 has no global IPv6 | Check the WAN device, DHCPv6 interface and logs. Setup handles the NTT DUID-LL client ID automatically. If PPPoE recovery failed, check its interface state too. |
 | Preview cannot resolve parameters | WAN6 must already have global IPv6. If it does, your prefix may be outside the bundled lookup; obtain matching manual parameters. |
 | MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
+| On MediaTek vendor firmware, LAN IPv4 downloads stall after a few dozen KB | Check `logread` for `MediaTek HNAT`. The global switch cannot offload MAP-E and DS-Lite together. Setup skips it if DS-Lite is active; the last MAP-E teardown resets a package-managed switch to DS-Lite mode. |
 | LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
+| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check `nft list table inet fw4` for both `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`; if not, use **Force Reconnect / Repair**. |
 | Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
 | Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
 
@@ -238,5 +247,7 @@ For architecture, command reference, SDK builds and tests, see the
 [CLAUDE.md](CLAUDE.md).
 
 Thanks to [fakemanhk/openwrt-jp-ipoe](https://github.com/fakemanhk/openwrt-jp-ipoe)
-for the original setup tutorial. Parameter lookup data follows the
-[MAP-E calculator](http://ipv4.web.fc2.com/map-e.html).
+for the original setup tutorial. v6plus and IPv6 Option lookup data follows the
+[MAP-E calculator](http://ipv4.web.fc2.com/map-e.html); OCN Virtual Connect
+rules come from the list published in
+[imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).

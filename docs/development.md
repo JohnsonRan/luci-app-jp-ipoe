@@ -8,14 +8,14 @@ This document covers implementation, maintenance commands and validation.
 
 This is an OpenWrt LuCI package, not a standalone binary. `root/` supplies
 router filesystem files; `htdocs/` supplies LuCI JavaScript. Runtime package
-dependencies are `map`, `conntrack`, `ucode`, `ucode-mod-uloop`,
-`ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
+dependencies are `map`, `kmod-nft-nat`, `conntrack`, `ucode`,
+`ucode-mod-uloop`, `ucode-mod-ubus` and `ucode-mod-rtnl`. Select the app built-in (`y`) for
 firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
-checks, executes `tests/snat-collision.py` in isolated Linux network namespaces,
-and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK compile check without
-publishing release packages. Use an SDK matching the target firmware and
+checks, executes `tests/snat-collision.py` and `tests/mss-clamp.sh` in isolated
+Linux network namespaces, and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK
+compile check without publishing release packages. Use an SDK matching the target firmware and
 configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
 SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
@@ -263,10 +263,25 @@ regardless of LAN relay mode. Manual mode requires `br_addr`, `ipaddr` and
 `ip6prefix` before any setup writes; there is no prefixless PD-matching mode.
 
 Automatic lookup uses the bundled [`mape-rules`](../root/usr/share/jp-ipoe/mape-rules)
-data: JPNE tables `38` / `31` and OCN table `38_20`. `resolve` supplies the
-matched rule as `JP_AUTO_*` shell assignments; `mapcalc` still computes the
-host IPv4 address, PSID and ports. Unsupported prefixes fail lookup, rather
-than silently selecting another provider. Manual-mode numeric defaults
+data, one basic mapping rule per line:
+`<ipv6 prefix>/<len> <ipv4 prefix>/<len> <ea-len> <psid-len> <psid-offset> <br>`.
+The longest matching IPv6 prefix wins; no rule contains another, and the
+regression test checks alignment and PSID length for every line. v6plus and
+IPv6 Option rules come from the fc2 calculator tables. OCN Virtual Connect
+rules are the list fetched from the OCN rule server (`/33` to `/40`,
+including blocks the fc2 calculator reports as unsupported), published as
+`ocn-map-rules.txt` in [imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).
+After upgrading, the first Auto Apply may rebuild the tunnel for a changed OCN
+rule or for BIGLOBE `2404:7a82::/38`, `2404:7a83::/38`, `2404:7a86::/38` and
+`2404:7a87::/38`. For those four, only the prefix spelling changed (`:0::` to
+`::`); the address and port mapping are unchanged.
+
+To refresh OCN data, convert that file's
+`<prefix> <len> <ipv4> <len> <psid-len> <ea-len> <br>` columns with offset
+`6`. `resolve` supplies the matched rule as `JP_AUTO_*` shell assignments
+and validates each field first, because callers eval the output; `mapcalc`
+still computes the host IPv4 address, PSID and ports. Unsupported prefixes
+fail lookup, rather than silently selecting another provider. Manual-mode numeric defaults
 `20/38/18/6/6` are OCN-oriented, not a universal rule.
 
 ### Event-assisted waits
@@ -352,6 +367,52 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 `mape-snat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
 If capability checks fail (`mape-snat-ctl` missing or module not loaded),
 `validate_config` and `apply_rules` abort before changing live state.
+
+The stock handler of `map` 8 and later (openwrt/openwrt#26179) writes its own
+per-range SNAT rules to `/var/run/map-portsets/map-<cfg>.nft` and
+`chains/map-<cfg>.nft`, which fw4 includes. Such files survive until reboot
+if the stock handler ran before this one was installed, and the next fw4
+reload would add rules that ignore forwarding reservations. Setup and
+teardown remove only the files for their own map. Either live include on disk
+also forces a full Apply after an upgrade, even when the patched handler has
+already been reinstalled.
+
+### MediaTek vendor HNAT
+
+The vendor `mtkhnat` driver (for example GL.iNet firmware) offloads ipip6
+tunnels as DS-Lite unless `/sys/kernel/debug/hnat/mape_toggle` is 1. In
+DS-Lite mode, IPv4 downloads from LAN clients stall after roughly 50-130 KB
+once the hardware binds the flow, while downloads on the router work. MAP-E
+setup writes 1 only for the configured interface and WAN6, before publishing.
+The switch affects all PPEs and disables DS-Lite offload. Skip it if DS-Lite
+is up or pending, or netifd state cannot be verified. Concurrent hardware
+offload of both tunnel types is not supported.
+
+The driver may log the old mode to the kernel instead of returning it. Leave
+a readable 1 alone; otherwise track our switch in `/var/run/jp-ipoe-hnat-mape`.
+The last MAP-E teardown restores the driver default (0), not an assumed
+readback value. Stop retries cleanup if netifd lost the interface. Keep the
+marker on uncertain peer state or failed reset. A failed switch warns but
+does not block publication. Mainline `mtk_ppe` has no such switch.
+
+### MSS clamping
+
+The tunnel MTU is 1460 (`MAPE_MTU`) while LAN hosts usually use 1500. Without
+MSS clamping, TCP through MAP-E depends on PMTU discovery, and sites whose
+path drops the ICMP errors stall after the handshake. A WAN zone's
+`mtu_fix` covers MAP-E once the interface joins the zone, but users can turn
+it off, and the package does not own that zone option.
+
+Setup therefore always installs its own fw4 include,
+`/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` in `inet fw4`. At priority `mangle`,
+`jp_ipoe_mss_clamp` checks ingress in forward and `jp_ipoe_mss_clamp_out` checks
+egress in postrouting (including rerouted local traffic), as fw4 does for
+`mtu_fix` (`tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu`)
+for `oifname` and `iifname` `map-<cfg>`. With `mtu_fix` also on, the second
+clamp is a no-op: the kernel only lowers an MSS. The include is written in the
+full pipeline (`apply_firewall_config`), compared by `configuration_is_current`
+(`mss_clamp_is_current`), loaded by bringup's `fw4 reload` and removed by
+`teardown_managed_ipoe`. There is no option to disable it.
 
 ### UDP via PPPoE and TCP conntrack tuning
 
@@ -541,6 +602,12 @@ The collision fixture accepts `--protocol tcp|udp|icmp|all` and
 `--helper /path/to/old/helper`. The old fixed-port helper fails the within-segment
 and pinned TIME_WAIT controls.
 
+`sh tests/mss-clamp.sh` (root, `ip`, `nft`, Python 3) renders the MSS clamp
+include from `jp-ipoe-setup`, checks that it parses inside `table inet fw4`,
+and forwards SYNs in both directions through a router whose `map-wan6mape`
+uplink has MTU 1460. Each receiver must see 1460 before the include loads and 1420
+after. Pass another `jp-ipoe-setup` path as the first argument to test it.
+
 ## Validation scope
 
 Mock tests cover control flow and generated data. Namespace tests cover native
@@ -565,4 +632,5 @@ router's deployment history as the product's support contract.
 - [RFC 7597: MAP-E](https://datatracker.ietf.org/doc/html/rfc7597)
 - [Legacy MAP draft](https://datatracker.ietf.org/doc/html/draft-ietf-softwire-map-03)
 - [MAP-E calculator and rule-table source](http://ipv4.web.fc2.com/map-e.html)
+- [OCN Virtual Connect rule list](https://github.com/imototakashi/ocnvc-calculation)
 - [OCN connectivity test](https://v6test.ocn.ne.jp/)

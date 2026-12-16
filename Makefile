@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-jp-ipoe
-PKG_VERSION:=1.7.2
+PKG_VERSION:=1.8.0
 PKG_RELEASE:=1
 
 LUCI_TITLE:=LuCI support for JP IPoE MAP-E (OCN Virtual Connect / v6plus)
 LUCI_DESCRIPTION:=Configure Japan NTT MAP-E connections for OCN Virtual Connect and v6plus, with automatic parameter detection, status monitoring, and locally checked port forwarding.
-LUCI_DEPENDS:=+map +conntrack +ucode +ucode-mod-uloop +ucode-mod-ubus +ucode-mod-rtnl
+LUCI_DEPENDS:=+map +kmod-nft-nat +conntrack +ucode +ucode-mod-uloop +ucode-mod-ubus +ucode-mod-rtnl
 LUCI_PKGARCH:=all
 
 define Package/$(PKG_NAME)/postinst
