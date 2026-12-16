@@ -381,10 +381,19 @@ return view.extend({
 	// Single source for the status tables: renderStatusPanel builds the rows
 	// per group from id/label, updateStatus fills them via get(data).
 	statusFields: function() {
-		var counter = function(data, key) {
-			var value = (data.conntrack || {})[key];
+		var self = this;
+		var num = function(obj, key) {
+			var value = (obj || {})[key];
 			return (typeof value === 'string' || typeof value === 'number') && /^[0-9]+$/.test(value)
-				? String(value) : _('Unavailable');
+				? Number(value) : null;
+		};
+		var counter = function(data, key) {
+			var value = num(data.conntrack, key);
+			return value === null ? _('Unavailable') : String(value);
+		};
+		var snatCounter = function(data, key) {
+			var value = num(data.mape_snat, key);
+			return { text: value === null ? _('Unavailable') : String(value) };
 		};
 		return [
 			{ id: 's-mape-state', group: 'connection', label: _('MAP-E Tunnel'), get: function(d) {
@@ -403,21 +412,32 @@ return view.extend({
 				return { text: d.mape_iface ? d.mape_iface + ' (map-' + d.mape_iface + ')' : '-' };
 			} },
 			{ id: 's-snat-backend', group: 'connection', label: _('SNAT Backend'), get: function(d) {
-				if (d.snat_backend === 'kmod') {
-					var ms = d.mape_snat || {};
-					var details = [];
-					if (/^[0-9]+$/.test(ms.selected || ''))
-						details.push(_('Mapped flows') + ': ' + ms.selected);
-					if (/^[0-9]+$/.test(ms.exhausted || '') && ms.exhausted !== '0')
-						details.push(_('Exhausted') + ': ' + ms.exhausted);
-					return {
-						text: _('Kernel module (mape_snat)') + (details.length ? ' (' + details.join(', ') + ')' : ''),
-						ok: true
-					};
-				}
+				if (d.snat_backend === 'kmod')
+					return { text: _('Kernel module'), ok: true };
 				if (d.snat_backend === 'nft')
-					return { text: _('nftables (weighted rotation)'), ok: true };
+					return { text: 'nftables', ok: true };
 				return { text: '-' };
+			} },
+			// Kernel module counters (section shown only for the kmod backend).
+			{ id: 's-snat-ports', group: 'snat', label: _('Usable Ports'), get: function(d) {
+				var ports = num(d.mape_snat, 'ports');
+				if (ports === null)
+					return { text: _('Unavailable') };
+				var assigned = d.port_info ? self.parsePortRanges(d.port_info) : null;
+				var reserved = assigned ? assigned.ports - ports : 0;
+				return { text: reserved > 0 ? fmt(_('%d (%d reserved for port forwarding)'), ports, reserved) : String(ports) };
+			} },
+			{ id: 's-snat-selected', group: 'snat', label: _('Mapped Connections'), get: function(d) { return snatCounter(d, 'selected'); } },
+			{ id: 's-snat-extended', group: 'snat', label: _('Extended Searches'), get: function(d) { return snatCounter(d, 'extended'); } },
+			{ id: 's-snat-failed', group: 'snat', label: _('Failed Allocations'), get: function(d) {
+				var exhausted = num(d.mape_snat, 'exhausted'), miss = num(d.mape_snat, 'budget_miss'), nat = num(d.mape_snat, 'nat_fail');
+				if (exhausted === null || miss === null)
+					return { text: _('Unavailable') };
+				nat = nat || 0;
+				var total = exhausted + miss + nat;
+				return total > 0
+					? { text: fmt(_('%d (no free port: %d, search limit: %d, NAT error: %d)'), total, exhausted, miss, nat), ok: false }
+					: { text: '0' };
 			} },
 			{ id: 's-pppoe-metric', group: 'connection', label: _('PPPoE Fallback Metric'), get: function(d) { return { text: d.pppoe_fallback_metrics || _('None') }; } },
 			{ id: 's-ct-count', group: 'conntrack', label: _('Entries / Limit'), get: function(d) { return { text: counter(d, 'count') + ' / ' + counter(d, 'max') }; } },
@@ -540,9 +560,9 @@ return view.extend({
 		s = m.section(form.NamedSection, 'config', 'jp_ipoe', _('Advanced Settings'));
 		s.addremove = false;
 
-		o = s.option(form.ListValue, 'snat_backend', _('SNAT Backend'), _('How outbound IPv4 connections are spread over the assigned port ranges. The kernel module needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E.'));
-		o.value('nft', _('nftables (weighted rotation, default)'));
-		o.value('kmod', _('Kernel module (mape_snat, cross-block search)'));
+		o = s.option(form.ListValue, 'snat_backend', _('SNAT Backend'), _('How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E.'));
+		o.value('nft', 'nftables');
+		o.value('kmod', _('Kernel module'));
 		o.default = 'nft';
 		o.rmempty = false;
 
@@ -972,6 +992,11 @@ return view.extend({
 				E('h3', {}, _('Connection')),
 				table('connection')
 			]),
+			E('div', { 'class': 'cbi-section', 'id': 'jp-snat-section', 'style': 'display:none' }, [
+				E('h3', {}, _('Kernel Module SNAT')),
+				E('p', { 'class': 'cbi-section-descr' }, _('Cumulative since the module was loaded; mapped connections are not open connections. Extended searches mean the first candidate ports were busy. A failed allocation is a new connection that got no port.')),
+				table('snat')
+			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Connection Tracking')),
 				E('p', { 'class': 'cbi-section-descr' }, _('These counters cover the whole router and are cumulative. They do not measure MAP-E port usage or Internet packet loss, so compare readings over time. Unavailable means the value could not be read, not zero.')),
@@ -1014,6 +1039,9 @@ return view.extend({
 				var v = field.get(data);
 				this.setField(field.id, v.text, v.ok, v.bold);
 			}, this);
+			var snatSection = document.getElementById('jp-snat-section');
+			if (snatSection)
+				snatSection.style.display = data.snat_backend === 'kmod' ? '' : 'none';
 			stamp(fmt(_('Updated at %s'), new Date().toLocaleTimeString()));
 		}.bind(this)).catch(function() {
 			// Do not leave an old successful snapshot looking current after an

@@ -148,6 +148,11 @@ To stop connecting at boot, turn off **Enable at Boot**, click
 - **Connection Tracking** on the Status tab counts for the whole router and adds
   up over time. Compare readings over time; **Unavailable** means the value
   could not be read, not zero.
+- **Kernel Module SNAT** on the Status tab appears only with the Kernel module
+  backend. **Usable Ports** excludes ports reserved for port forwarding. The
+  counters add up from when the module was loaded: **Mapped Connections** is not
+  the number of open connections, and any **Failed Allocations** means a new
+  connection got no port.
 
 ## Port forwarding
 
