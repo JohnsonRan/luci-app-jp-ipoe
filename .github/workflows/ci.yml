@@ -24,7 +24,7 @@ jobs:
       - name: Check native event test syntax
         run: sh -n tests/event-wait.sh
       - name: Check native SNAT fixture syntax
-        run: python3 -m py_compile tests/snat-collision.py
+        run: python3 -m py_compile tests/snat-collision.py tests/snat-backend-switch.py
       - name: Check native MSS clamp test syntax
         run: sh -n tests/mss-clamp.sh
 

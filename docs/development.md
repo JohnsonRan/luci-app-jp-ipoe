@@ -608,6 +608,17 @@ and forwards SYNs in both directions through a router whose `map-wan6mape`
 uplink has MTU 1460. Each receiver must see 1460 before the include loads and 1420
 after. Pass another `jp-ipoe-setup` path as the first argument to test it.
 
+`python3 tests/snat-backend-switch.py --ctl /path/to/mape-snat-ctl` needs a
+kernel with `mape_snat.ko` loaded (and `CONFIG_NFT_NUMGEN`), so it prints SKIP
+elsewhere and is not in CI. It runs the real helper's apply nft → kmod → nft and
+teardown in three namespaces. After each switch, a connection opened earlier
+must keep its mapped port, and new connections must use the configured
+backend: mape_snat's `selected` counter counts every new flow the module maps
+and none that nft maps. It also checks that a kernel policy installed beside
+the priority-0 `jpipoe_<cfg>` table maps no new flow, which is why the switch
+fails unless the table is confirmed gone. openwrt-mape-snat's `make vm-test`
+runs it in a KVM guest when `JP_IPOE_DIR` points at this checkout.
+
 ## Validation scope
 
 Mock tests cover control flow and generated data. Namespace tests cover native
