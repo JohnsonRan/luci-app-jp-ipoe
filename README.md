@@ -108,6 +108,7 @@ Parameters covers them.
 | Setting | What it does |
 | --- | --- |
 | **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-mape-snat` and `mape-snat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
+| **UDP Endpoint-Independent Mapping** | Shown when **SNAT Backend** is **Kernel module**. Reuses the same public port when a LAN device sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT), improving P2P gaming and voice chat without bypassing the firewall. Port sharing still works if the pool fills. Requires updated `kmod-mape-snat` and `mape-snat-ctl`. Takes effect on Apply without restarting MAP-E. |
 | **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
 | **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
@@ -260,7 +261,11 @@ If the settings are right but the connection is stuck, use
   still has room, so heavy use can still drop new connections. The
   **Kernel module** backend searches the other ranges, within a search limit.
 - Connections from the same local port can leave from different public ports.
-  Some games and peer-to-peer apps expect the same port every time.
+  Some games and peer-to-peer apps expect the same port every time. Enabling
+  **UDP Endpoint-Independent Mapping** with the **Kernel module** SNAT backend
+  keeps one public UDP port per LAN `ip:port` across destinations
+  (Port-Restricted Cone NAT); TCP and the default nftables backend still do not
+  guarantee endpoint-independent mappings.
 - The app's checks run on the router and cannot prove that a service is
   reachable from the Internet. See
   [validation scope](docs/development.md#validation-scope) for what the

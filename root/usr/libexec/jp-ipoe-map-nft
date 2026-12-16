@@ -22,16 +22,33 @@ load_reserved_ports() {
 }
 
 load_snat_backend() {
+	local loaded=0
 	if [ -n "${JP_IPOE_SNAT_BACKEND:-}" ]; then
 		SNAT_BACKEND="$JP_IPOE_SNAT_BACKEND"
 	elif command -v config_load >/dev/null 2>&1 &&
 		command -v config_get >/dev/null 2>&1; then
 		config_load jp_ipoe
+		loaded=1
 		config_get SNAT_BACKEND config snat_backend "nft"
 	else
 		SNAT_BACKEND="nft"
 	fi
 	[ -n "$SNAT_BACKEND" ] || SNAT_BACKEND="nft"
+
+	if [ -n "${JP_IPOE_SNAT_EIM:-}" ]; then
+		SNAT_EIM="$JP_IPOE_SNAT_EIM"
+	elif command -v config_load >/dev/null 2>&1 &&
+		command -v config_get_bool >/dev/null 2>&1; then
+		[ "$loaded" = 1 ] || config_load jp_ipoe
+		config_get_bool SNAT_EIM config snat_eim "0"
+	else
+		SNAT_EIM="0"
+	fi
+	# config_get_bool already yields 0/1; case also normalizes JP_IPOE_SNAT_EIM.
+	case "$SNAT_EIM" in
+		1|on|true|yes|enabled) SNAT_EIM="1" ;;
+		*) SNAT_EIM="0" ;;
+	esac
 }
 
 build_ranges() {
@@ -128,7 +145,7 @@ remove_kmod_policy() {
 
 apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
-	local nft_table range port index proto
+	local nft_table range port index proto stats_out get_out
 
 	load_snat_backend
 	case "$SNAT_BACKEND" in
@@ -148,15 +165,28 @@ apply_rules() {
 
 	if [ "$SNAT_BACKEND" = "kmod" ]; then
 		if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-			! mape-snat-ctl stats >/dev/null 2>&1; then
+			! stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
 			echo "ERROR: Kernel SNAT backend (kmod-mape-snat / mape-snat-ctl) is not available." >&2
 			return 1
 		fi
-		if [ -n "$DONT_SNAT_TO" ]; then
-			mape-snat-ctl set --ifname "$link" --ip "$snat_ip" --ports "$portsets" \
-				--reserve "$DONT_SNAT_TO" >/dev/null || return 1
-		else
-			mape-snat-ctl set --ifname "$link" --ip "$snat_ip" --ports "$portsets" >/dev/null || return 1
+		if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
+			echo "ERROR: UDP Endpoint-Independent Mapping requires a newer kmod-mape-snat and mape-snat-ctl (reload the module or reboot after upgrading)." >&2
+			return 1
+		fi
+		# Positional args $1-$4 were already saved to locals and this kmod branch returns.
+		set -- set --ifname "$link" --ip "$snat_ip" --ports "$portsets"
+		[ -n "$DONT_SNAT_TO" ] && set -- "$@" --reserve "$DONT_SNAT_TO"
+		[ "$SNAT_EIM" = 1 ] && set -- "$@" --eim
+		mape-snat-ctl "$@" >/dev/null || return 1
+		if [ "$SNAT_EIM" = 1 ]; then
+			get_out="$(mape-snat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
+			case " $get_out " in
+				*" eim=udp "*) ;;
+				*)
+					echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping; reload kmod-mape-snat or reboot after upgrading." >&2
+					return 1
+					;;
+			esac
 		fi
 		# mape_snat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
 		# priority-0 nft table only after the kernel policy is active. While

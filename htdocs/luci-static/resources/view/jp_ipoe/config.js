@@ -427,6 +427,19 @@ return view.extend({
 				var reserved = assigned ? assigned.ports - ports : 0;
 				return { text: reserved > 0 ? fmt(_('%d (%d reserved for port forwarding)'), ports, reserved) : String(ports) };
 			} },
+			{ id: 's-snat-eim', group: 'snat', label: _('UDP Endpoint-Independent Mapping'), get: function(d) {
+				var eim = (d.mape_snat || {}).eim_udp;
+				var hits = num(d.mape_snat, 'eim_hits');
+				if (eim === '1') {
+					var active = num(d.mape_snat, 'eim_active'), misses = num(d.mape_snat, 'eim_misses'), conflicts = num(d.mape_snat, 'eim_conflicts');
+					return active !== null && hits !== null && misses !== null && conflicts !== null
+						? { text: fmt(_('Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)'), active, hits, misses, conflicts), ok: true }
+						: { text: _('Enabled'), ok: true };
+				}
+				if (eim === '0' && hits !== null)
+					return { text: _('Disabled') };
+				return { text: _('Unavailable') };
+			} },
 			{ id: 's-snat-selected', group: 'snat', label: _('Mapped Connections'), get: function(d) { return snatCounter(d, 'selected'); } },
 			{ id: 's-snat-extended', group: 'snat', label: _('Extended Searches'), get: function(d) { return snatCounter(d, 'extended'); } },
 			{ id: 's-snat-failed', group: 'snat', label: _('Failed Allocations'), get: function(d) {
@@ -564,6 +577,11 @@ return view.extend({
 		o.value('nft', 'nftables');
 		o.value('kmod', _('Kernel module'));
 		o.default = 'nft';
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'snat_eim', _('UDP Endpoint-Independent Mapping'), _('Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E.'));
+		o.depends('snat_backend', 'kmod');
+		o.default = o.disabled;
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'dont_snat_to', _('Reserved IPv4 Ports'), _('Space-separated single ports that outbound NAT must not use, for example for a manual inbound rule. This does not open them, and Port Forwarding reserves its own ports. Takes effect on Apply without restarting MAP-E.'));
