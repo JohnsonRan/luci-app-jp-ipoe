@@ -3145,13 +3145,19 @@ CTL
 chmod +x "$TEST_TMP/ctl-bin3/mape-snat-ctl"
 uci() { return 1; }
 conntrack() { return 1; }
+nft() { [ "$*" = "list table inet jpipoe_wan6mape" ] && [ "$NFT_ACTIVE" = 1 ]; }
 PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 echo "---EIM_UDP---"
 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 echo "---EIM_OFF---"
 CTL_EIM=off PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
+echo "---EIM_BOTH---"
+NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 `, info);
-  const [kmodLegacyStatus, kmodEimUdpStatus, kmodEimOffStatus] = kmodStatusOut.split(/^---EIM_(?:UDP|OFF)---$/m);
+  const [kmodLegacyStatus, kmodEimUdpStatus, kmodEimOffStatus, bothStatus] = kmodStatusOut.split(/^---EIM_(?:UDP|OFF|BOTH)---$/m);
+  assert.match(bothStatus, /^snat_backend=nft$/m);
+  for (const k of ['ports', 'selected', 'eim_udp', 'eim_hits', 'eim_active'])
+    assert.match(bothStatus, new RegExp(`^${k}=$`, 'm'));
   assert.match(kmodLegacyStatus, /^snat_backend=kmod$/m);
   assert.match(kmodLegacyStatus, /^selected=42$/m);
   assert.match(kmodLegacyStatus, /^exhausted=1$/m);
