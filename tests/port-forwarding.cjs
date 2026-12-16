@@ -804,6 +804,38 @@ done
 exit 0
 `, command);
 
+  run('remove: absent netifd object allows cleanup only when netifd is alive and confirms NOT_FOUND', `
+jp_forward_clean_config() { :; }
+# netifd itself down: both network.interface and the target return 4 -> fail closed.
+ubus() { return 4; }
+uci() { [ "$1" = -q ] && return 1; fail mutation-when-netifd-down; }
+jp_forward_remove saved && fail netifd-down-bypass
+# Live netifd confirming NOT_FOUND for the MAP object -> delete and commit.
+ubus() {
+ case "$*" in
+  '-S list network.interface') return 0 ;;
+  'call network.interface.wan6mape status'|'-S list network.interface.wan6mape') return 4 ;;
+  *) fail "unexpected ubus $*" ;;
+ esac
+}
+STEPS=''
+uci() { STEPS="$STEPS $1:$2"; return 0; }
+jp_forward_remove saved || fail not-found-remove
+[ "$STEPS" = ' delete:jp_ipoe.saved commit:jp_ipoe' ] || fail "unexpected uci $STEPS"
+for failed in delete commit; do
+ uci() { [ "$1" != "$failed" ]; }
+ jp_forward_remove saved && fail "hidden $failed failure on not-found"
+done
+# Wrong argument counts emit ERROR: lines.
+jp_forward_add tcp 192.168.1.10 2> "$TEST_TMP/arg-err" && fail short-add
+grep -q '^ERROR:' "$TEST_TMP/arg-err" || fail missing-add-error
+jp_forward_add tcp 192.168.1.10 80 1000 extra 2> "$TEST_TMP/arg-err" && fail long-add
+grep -q '^ERROR:' "$TEST_TMP/arg-err" || fail missing-long-add-error
+jp_forward6_add tcp 2001:db8::10 2> "$TEST_TMP/arg-err" && fail short-add6
+grep -q '^ERROR:' "$TEST_TMP/arg-err" || fail missing-add6-error
+exit 0
+`, command);
+
   fs.writeFileSync(tmp + '/uci-log', '');
   run('remove: genuine down interface confirms absence before deleting saved rule', `
 ubus() { echo '{"up":false,"data":{"firewall":[{"name":"jp_ipoe_saved"}]}}'; }
@@ -1061,6 +1093,35 @@ INSTANCE=126:99; cmd_resume_mape access6
 exit 0
 `, setup);
 
+  run('resume_mape_needed: skips global lock on routine renewals and active setup', `
+NETIFD_STATE="$TEST_TMP/resume-precheck"
+INSTANCE=123:34; ENABLED=1; AUTO=0; LIVE=2001:db8:1:0::/64; SAVED=2001:db8:1::/64; MATCH=1
+netifd_instance() { echo "$INSTANCE"; }
+jp_ipoe_config_load() { JP_IPOE_ENABLED="$ENABLED"; WAN6_IFACE=access6; MAPE_IFACE=ip4map; }
+boot_address_prefix() { [ -n "$LIVE" ] && echo "$LIVE"; }
+boot_prefix_matches() { [ "$MATCH" = 1 ]; }
+uci() { [ "$*" = '-q get network.access6.ip6prefix' ] && [ -n "$SAVED" ] && echo "$SAVED"; }
+rm -f "$NETIFD_STATE"
+resume_mape_needed access6 && fail missing-state
+echo 'access6 ip4map 123:34' > "$NETIFD_STATE"
+resume_mape_needed lan && fail wrong-iface
+resume_mape_needed access6 && fail same-instance-manual
+AUTO=1
+resume_mape_needed access6 && fail same-instance-matching-prefix
+MATCH=0
+resume_mape_needed access6 && fail same-instance-same-saved-prefix
+SAVED=''
+resume_mape_needed access6 && fail missing-saved-prefix-during-setup
+SAVED=2001:db8:2::/64
+resume_mape_needed access6 || fail auto-prefix-changed
+SAVED=2001:db8:1::/64; MATCH=1; AUTO=0; INSTANCE=123:99
+resume_mape_needed access6 || fail new-netifd-instance
+ENABLED=0
+resume_mape_needed access6 && fail disabled-boot
+rm -f "$NETIFD_STATE"
+exit 0
+`, setup);
+
 
   fs.writeFileSync(tmp + '/auto-info', stripSources(read('root/usr/libexec/jp-ipoe-info')));
   run('Auto renumber: resolve live /64, commit WAN6 + MAP once and verify before up', `
@@ -1218,12 +1279,35 @@ for AUTO in 0 1; do
   CURRENT_PREFIX=2001:db8:1::/64; ORDER=''
   ensure_wan6_ip6prefix access6 eth0 || fail unchanged
   [ -z "$ORDER" ] || fail unnecessary-mutation
+  CURRENT_PREFIX=2001:db8:1:0::/64; ORDER=''
+  ensure_wan6_ip6prefix access6 eth0 || fail unchanged-expanded
+  [ -z "$ORDER" ] || fail unnecessary-mutation-expanded
   PREFIX_FAIL=1
   ensure_wan6_ip6prefix access6 eth0 && fail ignored-prefix-error
   [ -z "$ORDER" ] || fail mutation-after-prefix-error
   PREFIX_FAIL=0
  done
 done
+`, setup);
+
+  run('IPv6 /64 comparison and fallback address filter handle ::1 and compressed spellings', `
+prefix64_matches 2001:db8:1:0::/64 2001:db8:1::/64 || fail expanded-vs-compressed
+prefix64_matches 2001:DB8:0001:0000::/64 2001:db8:1::/64 || fail uppercase-and-zeros
+prefix64_matches 2001:db8:1:0::/56 2001:db8:1::/64 && fail wrong-mask
+prefix64_matches '2001:db8:1::/64 2001:db8:2::/64' 2001:db8:1::/64 && fail multi-prefix
+prefix64_matches '' 2001:db8:1::/64 && fail empty-prefix
+network_get_subnet6() { return 1; }
+ip() {
+ if [ "$2" = route ]; then return 0; fi
+ printf '    inet6 ::1/128 scope global\\n    inet6 %s scope global dynamic\\n' "$ADDR"
+}
+ADDR=2400:4050:1234:5678::1/64
+[ "$(get_ipv6_prefix wan6 eth0)" = 2400:4050:1234:5678::/64 ] || fail rejected-double-colon-1
+ADDR=2400:4050:1234:5678::1a2b/64
+[ "$(get_ipv6_prefix wan6 eth0)" = 2400:4050:1234:5678::/64 ] || fail rejected-double-colon-1a2b
+ADDR=::1/128
+get_ipv6_prefix wan6 eth0 2>/dev/null && fail accepted-loopback
+exit 0
 `, setup);
 
   run('MAP-E requires a BR before writes, without incomplete mapcalc fallback', `
@@ -1729,7 +1813,13 @@ exit 0
 
   fs.writeFileSync(tmp + '/uci-log', '');
   run('Apply dispatch: unchanged skips pipeline; drift repairs; explicit repair bypasses shortcut', `
-uci() { [ "$*" = 'commit jp_ipoe' ] || fail "unexpected mutation $*"; echo COMMIT >> "$TEST_TMP/uci-log"; }
+uci() {
+ case "$*" in
+  '-q get network.'*.auto) return 1 ;;
+  'commit jp_ipoe') echo COMMIT >> "$TEST_TMP/uci-log" ;;
+  *) fail "unexpected mutation $*" ;;
+ esac
+}
 configuration_is_current() { echo CHECK >> "$TEST_TMP/uci-log"; return 0; }
 run_start_pipeline() { echo PIPELINE >> "$TEST_TMP/uci-log"; }
 # dont_snat_to only exists at runtime: the unchanged path must rebuild the
@@ -1773,6 +1863,43 @@ exit 0
   assert.equal((log.match(/COMMIT/g) || []).length, 8);
   assert.equal((log.match(/SNAT/g) || []).length, 1);
   assert.equal((log.match(/STOP/g) || []).length, 1);
+
+  run('Enable at Boot: hot-syncs network.<map>.auto on unchanged path without restarting WAN6/MAP-E', `
+NETIFD_STATE="$TEST_TMP/autostart-netifd"
+AUTO_FILE="$TEST_TMP/autostart-val"; LOG_FILE="$TEST_TMP/autostart-log"
+rm -f "$AUTO_FILE" "$LOG_FILE"
+jp_ipoe_config_load() { WAN6_IFACE=wan6; MAPE_IFACE=wan6mape; JP_IPOE_ENABLED="$ENABLED"; }
+configuration_is_current() { return 0; }
+refresh_snat_reservations() { :; }
+apply_tcp_liberal() { :; }
+netifd_instance() { echo 123:45; }
+run_start_pipeline() { fail must-not-restart; }
+uci() {
+ case "$*" in
+  '-q get network.wan6mape.auto') [ -s "$AUTO_FILE" ] && cat "$AUTO_FILE" ;;
+  'set network.wan6mape.auto='*) [ "$FAIL_AUTO" != 1 ] || return 1; printf '%s' "\${2#*=}" > "$AUTO_FILE"; printf ' set:%s' "\${2#*=}" >> "$LOG_FILE" ;;
+  'delete network.wan6mape.auto') [ "$FAIL_AUTO" != 1 ] || return 1; rm -f "$AUTO_FILE"; printf ' del' >> "$LOG_FILE" ;;
+  'commit network') [ "$FAIL_COMMIT" != 1 ] || return 1; printf ' commit-net' >> "$LOG_FILE" ;;
+  'commit jp_ipoe') printf ' commit-jp' >> "$LOG_FILE" ;;
+  *) fail "unexpected uci $*" ;;
+ esac
+}
+ENABLED=1
+[ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail enable-unchanged
+[ "$(cat "$AUTO_FILE")" = 0 ] && [ "$(cat "$LOG_FILE")" = ' commit-jp set:0 commit-net' ] || fail "enable-sync:$(cat "$LOG_FILE")"
+[ -f "$NETIFD_STATE" ] || fail missing-netifd-state
+: > "$LOG_FILE"
+[ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail already-enabled
+[ "$(cat "$LOG_FILE")" = ' commit-jp' ] || fail "redundant-net-write:$(cat "$LOG_FILE")"
+ENABLED=0; : > "$LOG_FILE"
+[ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail disable-unchanged
+[ ! -e "$AUTO_FILE" ] && [ "$(cat "$LOG_FILE")" = ' commit-jp del commit-net' ] || fail "disable-sync:$(cat "$LOG_FILE")"
+[ ! -e "$NETIFD_STATE" ] || fail stale-netifd-state
+ENABLED=1; FAIL_COMMIT=1
+cmd_start 2> "$TEST_TMP/auto-err" && fail ignored-auto-commit-error
+grep -q '^ERROR: Failed to update MAP-E boot autostart setting.' "$TEST_TMP/auto-err" || fail missing-auto-error
+exit 0
+`, setup);
 
   run('manual parameters and reserved IPv4 ports: validated before setup; refresh needs a live tunnel', `
 validate_interface_roles() { :; }; resolve_ipoe_firewall_zone() { echo wan; }
@@ -2021,7 +2148,13 @@ TCP_LIBERAL_PROC="$TEST_TMP/missing/proc"; TCP_BE_LIBERAL=1
 apply_tcp_liberal 2> "$TEST_TMP/liberal-err" && fail ignored-proc-failure
 grep -q '^ERROR: Cannot enable nf_conntrack_tcp_be_liberal' "$TEST_TMP/liberal-err" || fail missing-error
 TCP_LIBERAL_PROC="$P"
-uci() { [ "$*" = 'commit jp_ipoe' ] || fail "unexpected mutation $*"; }
+uci() {
+ case "$*" in
+  '-q get network.'*.auto) return 1 ;;
+  'commit jp_ipoe') ;;
+  *) fail "unexpected mutation $*" ;;
+ esac
+}
 configuration_is_current() { :; }; refresh_snat_reservations() { :; }
 jp_ipoe_config_load() { TCP_BE_LIBERAL=1; }
 echo 0 > "$P"
@@ -2141,6 +2274,32 @@ for expected in 0 1; do
 done
 `, setup);
   assert.equal((locked.match(/RESTORE/g) || []).length, 2);
+
+  run('run_locked: stale lock reclaim verifies PID inside reclaim guard and never removes a new live lock', `
+LOCK_DIR="$TEST_TMP/stale-race-lock"
+LOCK_WAIT_TIMEOUT=1
+restore_stopped_pppoe_fallback() { :; }
+# Normal stale lock from dead PID is broken cleanly and leaves no reclaim dir.
+mkdir -p "$LOCK_DIR"; echo 999999 > "$LOCK_DIR/pid"
+RAN=0; op() { RAN=1; }
+run_locked op || fail stale-reclaim
+[ "$RAN" = 1 ] && [ ! -e "$LOCK_DIR" ] && [ ! -e "$LOCK_DIR.reclaim" ] || fail stale-leftover
+# Simulated race: holder changes to live PID between first check and reclaim check.
+mkdir -p "$LOCK_DIR"; echo 999999 > "$LOCK_DIR/pid"
+: > "$TEST_TMP/first-read"
+cat() {
+ if [ "$1" = "$LOCK_DIR/pid" ] && [ -f "$TEST_TMP/first-read" ]; then
+  rm -f "$TEST_TMP/first-read"; echo 999999; echo "$$" > "$LOCK_DIR/pid"; return 0
+ fi
+ command cat "$@"
+}
+sleep() { :; }
+run_locked op 2>/dev/null && fail broke-new-live-lock
+[ "$(command cat "$LOCK_DIR/pid")" = "$$" ] || fail overwrote-live-lock
+[ ! -e "$LOCK_DIR.reclaim" ] || fail reclaim-leftover
+rm -rf "$LOCK_DIR"
+exit 0
+`, setup);
 
   for (const [signal, code] of [['HUP', 129], ['INT', 130], ['TERM', 143]]) {
     const lock = tmp + '/signal-lock-' + signal;
@@ -2286,6 +2445,9 @@ jp_forward6_installed jp_ipoe6_saved; [ "$?" = 2 ] || fail unknown
   }
   run('init lifecycle: start, stop and boot pass expected procd flags', `
 for DB_jp_ipoe_config_enabled in 0 1; do
+ CALLS=''
+ shutdown || fail shutdown
+ [ -z "$CALLS" ] || fail shutdown-called-stop
  CALLS=''
  stop_service || fail ordinary-stop
  [ "$CALLS" = stop ] || fail ordinary-stop-skipped
