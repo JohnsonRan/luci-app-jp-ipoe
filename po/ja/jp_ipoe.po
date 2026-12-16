@@ -8,11 +8,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:428
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:431
 msgid "%d (%d reserved for port forwarding)"
 msgstr "%d (ポート転送用に %d 個を予約済み)"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:452
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:455
 msgid "%d (no free port: %d, search limit: %d, NAT error: %d)"
 msgstr "%d (空きポートなし %d、検索上限 %d、NAT エラー %d)"
 
@@ -20,40 +20,40 @@ msgstr "%d (空きポートなし %d、検索上限 %d、NAT エラー %d)"
 msgid "%s (exit code %s)"
 msgstr "%s（終了コード %s）"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:893
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:896
 msgid "A port forwarding change is in progress. Please wait."
 msgstr "ポート転送を変更しています。しばらくお待ちください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "Actions"
 msgstr "操作"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:840
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:843
 msgid "Active"
 msgstr "有効"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:952
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:955
 msgid "Add"
 msgstr "追加"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:762
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:765
 msgid "Add Forward"
 msgstr "転送を追加"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:715
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:909
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:718
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:912
 msgid "Add Port Forward"
 msgstr "ポート転送の追加"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:573
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:576
 msgid "Advanced Settings"
 msgstr "詳細設定"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:771
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:774
 msgid "An active rule does not prove that the service is reachable from the Internet. Test from outside your network; NAT loopback is not provided."
 msgstr "ルールが有効でも、インターネットからサービスに到達できるとは限りません。外部ネットワークからテストしてください。NAT ループバックは提供されません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:270
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:273
 msgid "Another IPoE action is still running. Please wait."
 msgstr "別の IPoE 操作を実行中です。しばらくお待ちください。"
 
@@ -61,47 +61,47 @@ msgstr "別の IPoE 操作を実行中です。しばらくお待ちください
 msgid "Applying IPoE Settings"
 msgstr "IPoE の設定を適用中"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:404
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:710
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:407
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:713
 msgid "Assigned Port Ranges"
 msgstr "割り当てポート範囲"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:510
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:513
 msgid "Auto Parameters"
 msgstr "パラメーターの自動取得"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:744
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:747
 msgid "Automatic"
 msgstr "自動"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:907
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:910
 msgid "Automatic port"
 msgstr "ポートの自動選択"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:470
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:473
 msgid "Basic Settings"
 msgstr "基本設定"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:406
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:527
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:981
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:409
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:530
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:984
 msgid "BR Address"
 msgstr "BR アドレス"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:176
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:918
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:921
 msgid "Cancel"
 msgstr "キャンセル"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:775
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:778
 msgid "Checks and limitations"
 msgstr "チェック内容と制限事項"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:480
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:483
 msgid "Choose an existing DHCPv6 interface, or enter a new name to create it on Apply. An interface that uses another protocol is never converted."
 msgstr "既存の DHCPv6 インターフェイスを選択するか、新しい名前を入力してください。新しい名前の場合は適用時に作成されます。ほかのプロトコルを使うインターフェイスは変換されません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:733
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:736
 msgid "Choosing a device only fills in its current addresses. Rules are not bound to the MAC address and do not follow address changes, so use a static DHCP lease where possible."
 msgstr "デバイスを選ぶと、現在のアドレスが入力されるだけです。ルールは MAC アドレスに関連付けられず、アドレスが変わっても追従しないため、できるだけ静的 DHCP リースを使用してください。"
 
@@ -109,52 +109,52 @@ msgstr "デバイスを選ぶと、現在のアドレスが入力されるだけ
 msgid "Command failed"
 msgstr "コマンドの実行に失敗しました"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:616
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:619
 msgid "Configuration"
 msgstr "設定"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:401
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:404
 msgid "Connected"
 msgstr "接続済み"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1018
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1021
 msgid "Connection"
 msgstr "接続"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1027
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1030
 msgid "Connection Tracking"
 msgstr "接続追跡"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:930
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:933
 msgid "Could not add the port forward"
 msgstr "ポート転送を追加できませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:305
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:308
 msgid "Could not commit the jp_ipoe configuration; nothing was applied."
 msgstr "jp_ipoe の構成をコミットできませんでした。何も適用されていません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:930
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:933
 msgid "Could not delete the port forward"
 msgstr "ポート転送を削除できませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:847
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:850
 msgid "Could not load port forwards"
 msgstr "ポート転送を読み込めませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:971
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:974
 msgid "Could not look up the parameters."
 msgstr "パラメーターを検索できませんでした。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1078
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1081
 msgid "Could not read the status."
 msgstr "ステータスを取得できませんでした。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:136
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:994
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:997
 msgid "Could not run the setup script: %s"
 msgstr "セットアップ スクリプトを実行できませんでした: %s"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:301
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:304
 msgid "Could not save the settings; nothing was applied."
 msgstr "設定を保存できませんでした。何も適用されていません。"
 
@@ -162,11 +162,11 @@ msgstr "設定を保存できませんでした。何も適用されていませ
 msgid "Could not start the setup"
 msgstr "セットアップを開始できませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:354
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:357
 msgid "Could not stop IPoE"
 msgstr "IPoE を停止できませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1023
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1026
 msgid "Cumulative since the module was loaded; mapped connections are not open connections. Extended searches mean the first candidate ports were busy. A failed allocation is a new connection that got no port."
 msgstr "モジュールの読み込み以降の累計値です。マッピングした接続数は現在開いている接続数ではありません。拡張検索は、最初に試したポートが使用中だったことを示します。割り当て失敗は、新しい接続にポートを割り当てられなかったことを示します。"
 
@@ -174,41 +174,41 @@ msgstr "モジュールの読み込み以降の累計値です。マッピング
 msgid "Current step"
 msgstr "現在のステップ"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:876
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:952
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:879
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:955
 msgid "Delete"
 msgstr "削除"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:909
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:912
 msgid "Delete Port Forward"
 msgstr "ポート転送の削除"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:720
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:723
 msgid "Device"
 msgstr "デバイス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:741
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:744
 msgid "Device IPv6 Address"
 msgstr "デバイスの IPv6 アドレス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:440
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:443
 msgid "Disabled"
 msgstr "無効"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:401
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:404
 msgid "Disconnected"
 msgstr "未接続"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:458
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:461
 msgid "Drops"
 msgstr "破棄数"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:555
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:984
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:558
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:987
 msgid "EA-bits Length"
 msgstr "EA ビット長"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:459
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:462
 msgid "Early Evictions"
 msgstr "早期削除数"
 
@@ -216,20 +216,20 @@ msgstr "早期削除数"
 msgid "Elapsed time"
 msgstr "経過時間"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:473
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:476
 msgid "Enable at Boot"
 msgstr "起動時に有効化"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:437
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:440
 msgid "Enabled"
 msgstr "有効"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:436
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:439
 msgid "Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)"
 msgstr "有効 (アクティブ %d、ヒット %d、ミス %d、競合 %d)"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:723
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:808
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:726
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:811
 msgid "Enter addresses manually"
 msgstr "アドレスを手動で入力"
 
@@ -237,29 +237,29 @@ msgstr "アドレスを手動で入力"
 msgid "Enter single ports from 1 to 65535, separated by spaces. Ranges are not supported."
 msgstr "1 から 65535 までの個別のポートをスペース区切りで入力してください。範囲は指定できません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:456
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:459
 msgid "Entries / Limit"
 msgstr "エントリ数 / 上限"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:444
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:447
 msgid "Extended Searches"
 msgstr "拡張検索回数"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:744
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:747
 msgid "External Port"
 msgstr "外部ポート"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:448
 msgid "Failed Allocations"
 msgstr "割り当て失敗回数"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:837
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:840
 msgid "Firewall state unavailable"
 msgstr "ファイアウォールの状態を取得できません"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:317
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:320
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:667
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:323
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:670
 msgid "Force Reconnect"
 msgstr "強制再接続"
 
@@ -267,108 +267,108 @@ msgstr "強制再接続"
 msgid "Grant access to JP IPoE (MAP-E) configuration"
 msgstr "JP IPoE (MAP-E) の構成へのアクセスを許可"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:576
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:579
 msgid "How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E."
 msgstr "IPv4 の送信接続が割り当てられたポートを共有する方式です。nftables (既定) はポート範囲を順番に使うため、使用中の範囲が埋まると新しい接続が失敗することがあります。カーネル モジュールはすべての範囲から空きポートを探します。kmod-mape-snat と mape-snat-ctl が必要です。切り替えは適用時に反映され、MAP-E は再起動しません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:779
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:782
 msgid "If the public IPv4 address or the port allocation changes, affected IPv4 rules become inactive. Delete and recreate them."
 msgstr "パブリック IPv4 アドレスまたはポートの割り当てが変わると、影響を受ける IPv4 ルールは無効になります。削除して作成し直してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:840
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:843
 msgid "Inactive (tunnel down, allocation changed or local check failed)"
 msgstr "無効（トンネル切断、割り当ての変更、またはローカル チェックの失敗）"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:457
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:460
 msgid "Insert Failures"
 msgstr "挿入失敗数"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:724
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:727
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "IP version"
 msgstr "IP バージョン"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:916
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:919
 msgid "IPv4 and IPv6 are saved as two separate rules, IPv4 first. If IPv4 fails, IPv6 is not added; a rule that was already saved is kept. Check the list before retrying."
 msgstr "IPv4 と IPv6 のルールは個別に保存されます。最初に IPv4 ルールを保存します。IPv4 ルールの保存に失敗した場合、IPv6 ルールは追加されません。保存済みのルールは残ります。再試行する前に一覧を確認してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:319
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:322
 msgid "IPv4 and IPv6 traffic can be interrupted until the setup finishes, which can take a few minutes."
 msgstr "セットアップが完了するまで IPv4 と IPv6 の通信が中断されることがあります。完了まで数分かかる場合があります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:533
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:982
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:536
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:985
 msgid "IPv4 Prefix"
 msgstr "IPv4 プレフィックス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:538
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:541
 msgid "IPv4 Prefix Length"
 msgstr "IPv4 プレフィックス長"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:533
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:536
 msgid "IPv4 prefix of the MAP rule, from your provider or the MAP-E calculator."
 msgstr "MAP ルールの IPv4 プレフィックスです。プロバイダーまたは MAP-E 計算機で確認できます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:778
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:781
 msgid "IPv4 targets must be on the main LAN subnet. Their external ports are reserved from outbound NAT; Reserved IPv4 Ports is not changed."
 msgstr "IPv4 の転送先はメインの LAN サブネット内にある必要があります。外部ポートは送信 NAT で使用されないように予約されます。[予約済み IPv4 ポート] の設定は変更されません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:777
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:780
 msgid "IPv4: the external port must be one of the assigned MAP-E ports; the LAN service port can be any port."
 msgstr "IPv4: 外部ポートは割り当て済みの MAP-E ポートのいずれかである必要があります。LAN 側のサービス ポートには任意のポート番号を指定できます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:527
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:530
 msgid "IPv6 address of the border relay (BR), from your provider or the <a href=\"%s\" target=\"_blank\" rel=\"noreferrer\">MAP-E calculator</a>."
 msgstr "ボーダー リレー (BR) の IPv6 アドレスです。プロバイダーまたは <a href=\"%s\" target=\"_blank\" rel=\"noreferrer\">MAP-E 計算機</a>で確認できます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:544
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:983
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:547
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:986
 msgid "IPv6 Prefix"
 msgstr "IPv6 プレフィックス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:549
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:552
 msgid "IPv6 Prefix Length"
 msgstr "IPv6 プレフィックス長"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:544
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:547
 msgid "IPv6 prefix of the MAP rule (e.g. 2400:4050::)."
 msgstr "MAP ルールの IPv6 プレフィックスです（例: 2400:4050::）。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:790
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:793
 msgid "IPv6 rules stay after MAP-E is stopped and after this package is uninstalled. Delete them here or under Firewall traffic rules, and recreate them if the device IPv6 address changes."
 msgstr "IPv6 ルールは、MAP-E を停止しても、このパッケージをアンインストールしても残ります。このページか、[ファイアウォール] の [トラフィック・ルール] で削除してください。デバイスの IPv6 アドレスが変わった場合は作成し直してください。"
 
 #: root/usr/share/luci/menu.d/luci-app-jp-ipoe.json:3
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:646
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:649
 msgid "JP IPoE"
 msgstr "JP IPoE"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
 msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
 msgstr "WAN の PPPoE インターフェイスに届いた接続（UPnP、PPPoE ポート転送、ルーター上の WireGuard など）の応答を、MAP-E ではなく PPPoE 経由で返します。ポートの開放やファイアウォールのバイパスは行いません。WAN ゾーンに PPPoE インターフェイスがちょうど 1 つ必要です。変更を適用すると MAP-E が再起動します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:416
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:578
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:419
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:581
 msgid "Kernel module"
 msgstr "カーネル モジュール"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1022
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1025
 msgid "Kernel Module SNAT"
 msgstr "カーネル モジュール SNAT"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "LAN Endpoint"
 msgstr "LAN エンドポイント"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:740
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:743
 msgid "LAN IPv4 Address"
 msgstr "LAN の IPv4 アドレス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:499
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:502
 msgid "LAN IPv6 Relay"
 msgstr "LAN の IPv6 リレー"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:718
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:721
 msgid "Leave External Port empty to pick a free assigned port automatically. IPv6 has no port translation: clients connect to the device IPv6 address and service port."
 msgstr "[外部ポート] を空欄にすると、空いている割り当てポートが自動的に選ばれます。IPv6 ではポート変換を行わないため、クライアントはデバイスの IPv6 アドレスとサービス ポートに直接接続します。"
 
@@ -376,73 +376,73 @@ msgstr "[外部ポート] を空欄にすると、空いている割り当てポ
 msgid "Leaving this page does not stop the setup."
 msgstr "このページを離れてもセットアップは停止しません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:614
 msgid "Liberal TCP Conntrack"
 msgstr "TCP 接続追跡の緩和"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:707
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:772
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:710
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:775
 msgid "Loading..."
 msgstr "読み込んでいます..."
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:780
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:783
 msgid "Local checks cover LAN routes, conflicts with other redirects, router services and outbound NAT, and duplicate IPv6 rules. Custom nftables rules, other firewall policies and the service itself are not checked."
 msgstr "ローカル チェックの対象は、LAN のルート、ほかのリダイレクト・ルーターのサービス・送信 NAT との競合、重複する IPv6 ルールです。カスタムの nftables ルール、ほかのファイアウォール ポリシー、サービス自体はチェックされません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:510
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:513
 msgid "Look up the MAP rule for the WAN6 prefix in the built-in OCN Virtual Connect and v6plus list. Turn off to enter the parameters manually."
 msgstr "内蔵の OCN バーチャルコネクトおよび v6プラスの一覧から、WAN6 プレフィックスに対応する MAP ルールを検索します。パラメーターを手動で入力する場合はオフにします。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:514
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:517
 msgid "Look up the parameters for the current WAN6 prefix without changing anything. WAN6 needs a global IPv6 address."
 msgstr "設定を変更せずに、現在の WAN6 プレフィックスに対応するパラメーターを検索します。WAN6 にグローバル IPv6 アドレスが必要です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:966
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:969
 msgid "Looking up parameters..."
 msgstr "パラメーターを検索しています..."
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:853
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:856
 msgid "MAP-E connected · %d assigned ports in %d ranges"
 msgstr "MAP-E 接続済み · 割り当てポート数: %d · 範囲数: %d"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:411
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:484
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:414
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:487
 msgid "MAP-E Interface"
 msgstr "MAP-E インターフェイス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:854
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:857
 msgid "MAP-E is down. IPv4 forwarding needs MAP-E; IPv6 uses the native connection."
 msgstr "MAP-E が切断されています。IPv4 の転送には MAP-E が必要です。IPv6 はネイティブ接続を使用します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:914
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:917
 msgid "MAP-E is not restarted and existing connections are kept."
 msgstr "MAP-E は再起動されず、既存の接続は維持されます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:503
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:506
 msgid "MAP-E Parameters"
 msgstr "MAP-E パラメーター"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:352
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:355
 msgid "MAP-E stopped."
 msgstr "MAP-E を停止しました。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:399
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:402
 msgid "MAP-E Tunnel"
 msgstr "MAP-E トンネル"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:443
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:446
 msgid "Mapped Connections"
 msgstr "マッピングした接続数"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:484
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:487
 msgid "Name of the tunnel interface that this page creates and manages. Keep the default unless the name is already in use."
 msgstr "このページが作成して管理するトンネル インターフェイスの名前です。名前が既に使われている場合を除き、既定値のままにしてください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:405
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:408
 msgid "No IPv6 address"
 msgstr "IPv6 アドレスなし"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:881
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:884
 msgid "No port forwards yet."
 msgstr "ポート転送はまだありません。"
 
@@ -450,120 +450,120 @@ msgstr "ポート転送はまだありません。"
 msgid "No result after %d minutes. The setup may still be running or was interrupted; check the Status tab and the system log."
 msgstr "%d 分経っても結果がありません。セットアップが実行中か、中断された可能性があります。[ステータス] タブとシステム ログを確認してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:455
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:458
 msgid "None"
 msgstr "なし"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:555
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:558
 msgid "Normally 18 for OCN."
 msgstr "OCN では通常 18 です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:538
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:541
 msgid "Normally 20 for OCN."
 msgstr "OCN では通常 20 です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:549
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:552
 msgid "Normally 38 for OCN."
 msgstr "OCN では通常 38 です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:561
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:567
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:564
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:570
 msgid "Normally 6 for OCN."
 msgstr "OCN では通常 6 です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:403
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:859
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:406
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:862
 msgid "Not assigned"
 msgstr "未割り当て"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:406
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:409
 msgid "Not set"
 msgstr "未設定"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:256
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:259
 msgid "Nothing changed and MAP-E is up, so nothing was restarted. If traffic still fails, use Force Reconnect."
 msgstr "変更はなく MAP-E は接続済みのため、何も再起動していません。それでも通信できない場合は [強制再接続] を使用してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:913
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:916
 msgid "Only this rule is deleted. Existing sessions or other firewall rules may still allow access."
 msgstr "削除されるのはこのルールだけです。既存のセッションやほかのファイアウォール ルールにより、引き続きアクセスできる場合があります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:514
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:517
 msgid "Parameter Preview"
 msgstr "パラメーターのプレビュー"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:476
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:479
 msgid "Physical port connected to the ONU or home gateway, for example eth0. Its MAC address forms the DHCPv6 client ID of WAN6."
 msgstr "ONU またはホーム ゲートウェイに接続している物理ポートです（例: eth0）。この MAC アドレスから WAN6 の DHCPv6 クライアント ID が作られます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:937
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:940
 msgid "Port forward added. Check the list for its public endpoint."
 msgstr "ポート転送を追加しました。パブリック エンドポイントは一覧で確認してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:936
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:939
 msgid "Port forward added: %s"
 msgstr "ポート転送を追加しました: %s"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:931
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:934
 msgid "Port forward deleted."
 msgstr "ポート転送を削除しました。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:616
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:619
 msgid "Port Forwarding"
 msgstr "ポート転送"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:766
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:769
 msgid "Port Forwards"
 msgstr "ポート転送ルール"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:455
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:458
 msgid "PPPoE Fallback Metric"
 msgstr "PPPoE フォールバック メトリック"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:520
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:523
 msgid "Preview Parameters"
 msgstr "パラメーターをプレビュー"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:735
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:738
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "Protocol"
 msgstr "プロトコル"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:561
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:985
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:564
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:988
 msgid "PSID Length"
 msgstr "PSID 長"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:567
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:986
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:570
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:989
 msgid "PSID Offset"
 msgstr "PSID オフセット"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "Public Endpoint"
 msgstr "パブリック エンドポイント"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:706
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:709
 msgid "Public IPv4"
 msgstr "パブリック IPv4"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:403
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:406
 msgid "Public IPv4 Address"
 msgstr "パブリック IPv4 アドレス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:378
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:381
 msgid "Ranges: %d · Assigned ports: %d"
 msgstr "範囲: %d · 割り当てポート: %d"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:717
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:720
 msgid "Read-only access: you can view port forwards, but not add or delete them."
 msgstr "読み取り専用アクセス: ポート転送は表示できますが、追加や削除はできません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:663
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:666
 msgid "Read-only access: you can view the settings and status, but not apply or stop IPoE."
 msgstr "読み取り専用アクセス: 設定とステータスは表示できますが、設定の適用や IPoE の停止はできません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:254
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:256
 msgid "Reconnect failed"
 msgstr "再接続できませんでした"
 
@@ -571,218 +571,223 @@ msgstr "再接続できませんでした"
 msgid "Reconnecting IPoE"
 msgstr "IPoE を再接続中"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:769
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1038
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:772
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1041
 msgid "Refresh"
 msgstr "更新"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:885
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:888
 msgid "Refresh failed; the list may be out of date."
 msgstr "更新できませんでした。一覧が古い可能性があります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:499
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:502
 msgid "Relay RA, DHCPv6 and NDP from WAN6 to LAN. Turn on when the line provides only a /64 without prefix delegation (PD). Turn off when a prefix such as a /56 is delegated, to use normal server mode."
 msgstr "RA、DHCPv6、NDP を WAN6 から LAN へリレーします。回線がプレフィックス委任 (PD) なしの /64 だけを提供する場合はオンにします。/56 などのプレフィックスが委任される場合は、通常のサーバー モードを使うためにオフにします。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:839
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:842
 msgid "Removal pending; delete again"
 msgstr "削除保留中。もう一度削除してください"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:668
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:671
 msgid "Rerun the full setup even if nothing changed."
 msgstr "変更がなくてもセットアップ全体をもう一度実行します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:587
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:590
 msgid "Reserved IPv4 Ports"
 msgstr "予約済み IPv4 ポート"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
 msgid "Return PPPoE Inbound Replies via PPPoE"
 msgstr "PPPoE 受信の応答を PPPoE 経由で返送"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
 msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later. Takes effect on Apply without restarting MAP-E."
 msgstr "LAN ホストが同じローカル ポートから複数の宛先に UDP を送信するとき、同じパブリック ポートを再利用します (Port-Restricted Cone NAT)。ファイアウォールをバイパスせずに P2P ゲームや音声通話の接続性を改善し、ポート プールが埋まった場合もポート共有を許可します。kmod-mape-snat と mape-snat-ctl 0.2.0 以降が必要です。適用時に反映され、MAP-E は再起動しません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:603
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
 msgid "Route Other Protocols via PPPoE"
 msgstr "その他のプロトコルを PPPoE 経由で送信"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:592
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:595
 msgid "Route UDP via PPPoE"
 msgstr "UDP を PPPoE 経由で送信"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:473
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:476
 msgid "Run the setup automatically when the router starts."
 msgstr "ルーターの起動時にセットアップを自動的に実行します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:664
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:667
 msgid "Save & Apply"
 msgstr "保存して適用"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:665
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:668
 msgid "Save the settings and run the setup. Nothing restarts when the running state already matches."
 msgstr "設定を保存してセットアップを実行します。現在の動作状態が設定と一致している場合は、何も再起動しません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:603
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
 msgid "Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
 msgstr "LAN からの新規 IPv4 通信のうち、TCP、UDP、ICMP 以外（GRE や ESP など）を PPPoE 経由で送信します。PPTP と IPsec で同じパブリック IP アドレスを使うため、上で除外した場合も TCP 1723 と UDP 500/4500 は PPPoE 経由で送信します。WAN ゾーンに PPPoE インターフェイスがちょうど 1 つ必要です。変更を適用すると MAP-E が再起動します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:592
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:595
 msgid "Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply."
 msgstr "LAN からの新規 IPv4 UDP フロー（ゲームや音声通話など）を WAN ゾーンの PPPoE インターフェイス経由で送信します。MAP-E が混雑しているときに有効です。WAN ゾーンに PPPoE インターフェイスがちょうど 1 つ必要です。PPPoE が停止している間、UDP は MAP-E を使用します。変更すると、適用時に MAP-E が再起動します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:743
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:746
 msgid "Service Port"
 msgstr "サービス ポート"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:614
 msgid "Set nf_conntrack_tcp_be_liberal=1 so that fw4 does not drop out-of-window TCP packets as invalid, which is common with flow offloading. Router-wide; applied without restarting MAP-E. Stop, or turning this off, restores the kernel default."
 msgstr "nf_conntrack_tcp_be_liberal=1 を設定し、fw4 がウィンドウ範囲外の TCP パケットを無効と判定して破棄するのを防ぎます。このような破棄は、フロー オフロードの使用時によく発生します。ルーター全体に適用され、MAP-E は再起動しません。[IPoE を停止] を選択するか、この設定をオフにすると、カーネルの既定値に戻ります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:468
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:471
 msgid "Set up NTT IPoE MAP-E, such as OCN Virtual Connect and v6plus, on a DHCPv6 WAN. Applying changes WAN6, LAN IPv6 and firewall settings and can briefly interrupt IPv4 and IPv6."
 msgstr "DHCPv6 WAN 上で NTT の IPoE MAP-E（OCN バーチャルコネクト、v6プラスなど）を設定します。適用すると WAN6、LAN の IPv6、ファイアウォールの設定が変更され、IPv4 と IPv6 の通信が一時的に中断されることがあります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:254
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:256
 msgid "Setup failed"
 msgstr "セットアップできませんでした"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:258
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:261
 msgid "Setup finished and MAP-E is up."
 msgstr "セットアップが完了し、MAP-E が接続されました。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:414
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:576
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:417
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:579
 msgid "SNAT Backend"
 msgstr "SNAT バックエンド"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:944
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:947
 msgid "Some changes may have been saved. Check the list before retrying."
 msgstr "一部の変更が保存されている可能性があります。再試行する前に一覧を確認してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:596
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts MAP-E on Apply."
 msgstr "MAP-E に残す宛先 UDP ポートをスペース区切りで指定します。既定では DNS (53)、NTP (123)、QUIC (443) を MAP-E に残し、Web や動画の通信で IPoE の帯域を使えるようにします。変更すると、適用時に MAP-E が再起動します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:587
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:590
 msgid "Space-separated single ports that outbound NAT must not use, for example for a manual inbound rule. This does not open them, and Port Forwarding reserves its own ports. Takes effect on Apply without restarting MAP-E."
 msgstr "送信 NAT で使用しない個別のポートをスペース区切りで指定します（手動で作成した受信ルール用など）。これらのポートは開放されません。[ポート転送] は使用するポートを自動的に予約します。適用時に反映され、MAP-E は再起動しません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:616
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:861
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:619
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:864
 msgid "Status"
 msgstr "ステータス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:329
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:332
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:670
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:335
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:673
 msgid "Stop IPoE"
 msgstr "IPoE を停止"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:330
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:333
 msgid "Stop MAP-E now? IPv4 traffic over IPoE will be interrupted."
 msgstr "MAP-E を今すぐ停止しますか? IPoE を経由する IPv4 通信は中断されます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:781
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:784
 msgid "Stop UPnP (miniupnpd) before adding IPv4 rules."
 msgstr "IPv4 ルールを追加する前に UPnP (miniupnpd) を停止してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:340
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:343
 msgid "Stopping IPoE"
 msgstr "IPoE を停止中"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:341
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:344
 msgid "Stopping MAP-E..."
 msgstr "MAP-E を停止しています..."
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:671
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:674
 msgid "Tear down MAP-E. WAN6 is kept."
 msgstr "MAP-E を切断します。WAN6 は維持されます。"
+
+#: x
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:257
+msgid "The settings are saved but not fully in effect. The Status tab shows what is running now."
+msgstr "設定は保存されましたが、完全には反映されていません。現在の動作内容は [ステータス] タブで確認できます。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:230
 msgid "The setup is running on the router. It can take a few minutes while WAN6 gets an IPv6 address."
 msgstr "ルーターでセットアップを実行しています。WAN6 が IPv6 アドレスを取得するまで数分かかる場合があります。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1028
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1031
 msgid "These counters cover the whole router and are cumulative. They do not measure MAP-E port usage or Internet packet loss, so compare readings over time. Unavailable means the value could not be read, not zero."
 msgstr "これらのカウンターはルーター全体の累計値です。MAP-E のポート使用量やインターネットのパケット損失を示すものではないため、時間をおいて値を比較してください。[取得できません] は、値がゼロであることではなく、値を読み取れなかったことを示します。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:912
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:915
 msgid "This exposes the LAN service to the Internet. Secure the service first; local checks cannot guarantee that it stays reachable."
 msgstr "LAN のサービスがインターネットに公開されます。先にサービスのセキュリティを確保してください。ローカル チェックでは、到達可能な状態が続くことは保証できません。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:318
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:321
 msgid "This saves the settings and reruns the full setup, even if nothing changed. Use it when MAP-E looks connected but traffic fails."
 msgstr "設定を保存し、変更がなくてもセットアップ全体をもう一度実行します。MAP-E が接続済みに見えるのに通信できない場合に使用してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:430
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:433
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
 msgid "UDP Endpoint-Independent Mapping"
 msgstr "UDP エンドポイント非依存マッピング"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:596
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"
 msgstr "MAP-E に残す UDP ポート"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:815
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:818
 msgid "Unable to load devices. Enter addresses manually."
 msgstr "デバイスを読み込めません。アドレスを手動で入力してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:375
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:376
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:392
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:396
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:425
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:441
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:448
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1007
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1076
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:378
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:379
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:395
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:399
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:428
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:444
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:451
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1010
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1079
 msgid "Unavailable"
 msgstr "取得できません"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:378
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:381
 msgid "Unknown"
 msgstr "不明"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1071
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:1074
 msgid "Updated at %s"
 msgstr "%s に更新"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:422
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:425
 msgid "Usable Ports"
 msgstr "使用可能なポート"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:495
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:498
 msgid "Use a name that differs from the LAN and WAN6 interfaces."
 msgstr "LAN および WAN6 インターフェイスとは異なる名前を使用してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:506
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:509
 msgid "Use Legacy MAP"
 msgstr "レガシ MAP を使用"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:506
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:509
 msgid "Use the draft (pre-RFC 7597) interface identifier. Required for OCN Virtual Connect and v6plus."
 msgstr "RFC 7597 の策定前のドラフト版インターフェイス識別子を使用します。OCN バーチャルコネクトと v6プラスでは必須です。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:493
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:496
 msgid "Use up to 11 letters, digits or underscores."
 msgstr "英字、数字、アンダースコアを 11 文字以内で入力してください。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:476
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:479
 msgid "WAN Device"
 msgstr "WAN デバイス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:331
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:334
 msgid "WAN6 and IPv6 port forwarding rules are kept. If Enable at Boot is on, IPoE starts again at the next boot."
 msgstr "WAN6 インターフェイスと IPv6 のポート転送ルールは維持されます。[起動時に有効化] がオンの場合、次回の起動時に IPoE が再び開始されます。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:407
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:480
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:410
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:483
 msgid "WAN6 Interface"
 msgstr "WAN6 インターフェイス"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:405
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:408
 msgid "WAN6 IPv6 Address"
 msgstr "WAN6 の IPv6 アドレス"
 

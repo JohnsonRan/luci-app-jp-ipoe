@@ -2906,8 +2906,8 @@ done
   orderedOps.length = 0; messages.length = 0;
   await view.applyIPoE(formMap, false);
   assert.deepEqual(orderedOps, ['save', 'commit:jp_ipoe', 'exec:apply', 'poll', 'poll', 'poll']);
-  assert(messages.some(m => /^Setup failed \(exit code 1\)\nERROR: WAN6 has no IPv6$/.test(m)),
-    'detached failure must surface only the ERROR: lines under a result header');
+  assert(messages.some(m => /^Setup failed \(exit code 1\)\nERROR: WAN6 has no IPv6\n\nThe settings are saved but not fully in effect\. The Status tab shows what is running now\.$/.test(m)),
+    'detached failure must surface only the ERROR: lines under a result header, then say the settings are saved but not in effect');
   assert(!messages.some(m => /Setup finished and MAP-E is up/.test(m)), 'a failed detached run is not a success');
   applyLogs.push('JP_IPOE_UNCHANGED=1\nJP_IPOE_APPLY_RC=0\n');
   messages.length = 0;

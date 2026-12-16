@@ -250,8 +250,11 @@ return view.extend({
 				ui.addNotification(null, E('p', fmt(_('No result after %d minutes. The setup may still be running or was interrupted; check the Status tab and the system log.'),
 					APPLY_DEADLINE_MS / 60000)), 'warning');
 			else if (rc[1] !== '0')
+				// jp_ipoe was committed before the run: say so, or a failed run
+				// reads as if the old settings were still saved.
 				ui.addNotification(null, errorText(self.formatCommandOutput({ code: rc[1], stderr: log },
-					repair ? _('Reconnect failed') : _('Setup failed'))), 'error');
+					repair ? _('Reconnect failed') : _('Setup failed')) + '\n\n' +
+					_('The settings are saved but not fully in effect. The Status tab shows what is running now.')), 'error');
 			else if (/^JP_IPOE_UNCHANGED=1$/m.test(log))
 				ui.addTimeLimitedNotification(null, E('p', _('Nothing changed and MAP-E is up, so nothing was restarted. If traffic still fails, use Force Reconnect.')), 10000, 'info');
 			else
