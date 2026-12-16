@@ -144,6 +144,7 @@ table inet obs {
 	counter out_tcp_ppp { }
 	counter out_udp_map { }
 	counter out_udp_ppp { }
+	counter out_udp_ppp_wrong_src { }
 	counter mape_dn_map { }
 	counter mape_dn_ppp { }
 	chain in {
@@ -158,8 +159,9 @@ table inet obs {
 		iifname "w_map" udp sport 18081 counter name loc_udp_map
 		iifname "w_map" ip saddr 203.0.113.1 tcp dport 38080 counter name out_tcp_map
 		iifname "w_ppp" tcp dport 38080 counter name out_tcp_ppp
-		iifname "w_map" udp dport 38081 counter name out_udp_map
-		iifname "w_ppp" ip saddr 198.51.100.1 udp dport 38081 counter name out_udp_ppp
+		iifname "w_map" ip saddr 203.0.113.1 udp dport { 38081, 38082 } counter name out_udp_map
+		iifname "w_ppp" ip saddr 198.51.100.1 udp dport { 38081, 38082 } counter name out_udp_ppp
+		iifname "w_ppp" ip saddr 203.0.113.1 udp dport { 38081, 38082 } counter name out_udp_ppp_wrong_src
 		iifname "w_map" ip saddr 203.0.113.1 tcp sport 28082 counter name mape_dn_map
 		iifname "w_ppp" tcp sport 28082 counter name mape_dn_ppp
 	}
@@ -323,4 +325,97 @@ probe l tcp "" 192.0.2.10 38080 || fail "combined mode LAN outbound TCP failed"
 probe w udp 192.0.2.10 198.51.100.1 28081 || fail "combined mode PPPoE inbound DNAT UDP failed"
 [ "$(obs_count fwd_udp_ppp)" -gt 0 ] && [ "$(obs_count fwd_udp_map)" = 0 ] || fail "combined mode PPPoE DNAT UDP leaked to MAP-E"
 
-echo "PASS PPPoE inbound return routing (DNAT, router OUTPUT, rp_filter=0/1, MAP-E isolation, combined mode, fw4 isolation)"
+# 9. PPPoE outage fallback to MAP-E must clear bit 0x10000000 and never
+# re-mark already-confirmed flows once PPPoE recovers (both established and
+# still-unreplied UDP flows stay on MAP-E without leaking MAP-E source IP onto
+# pppoe-wan, while brand-new UDP flows after recovery route via pppoe-wan).
+grep -Fxq 'chain jp_ipoe_udp_pppoe_post {' "$TMP/fw4_combined.nft" ||
+	fail "combined mode missing jp_ipoe_udp_pppoe_post chain"
+
+# Drop table 4600 default route to simulate PPPoE down (boot window or flap).
+ip -n "${TAG}r" route del default table 4600
+ip netns exec "${TAG}w" nft reset counters table inet obs >/dev/null
+
+# Start a one-shot UDP helper on port 38082 that silently drops the 1st packet
+# (keeping the conntrack entry confirmed-but-unreplied / ct state new) and
+# replies to the 2nd packet.
+ip netns exec "${TAG}w" python3 -c '
+import socket, sys
+ready, ip, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(5)
+s.bind((ip, port))
+open(ready, "w").close()
+d1, a1 = s.recvfrom(64)
+open(ready + ".got1", "w").close()
+d2, a2 = s.recvfrom(64)
+if a1 == a2:
+    s.sendto(b"ok:" + d2, a2)
+' "$TMP/unrep.ready" 192.0.2.10 38082 &
+UNREP_PID=$!
+PIDS="$PIDS $UNREP_PID"
+i=0
+while [ ! -e "$TMP/unrep.ready" ]; do
+	i=$((i + 1))
+	[ "$i" -lt 40 ] || fail "unreplied helper failed to start"
+	sleep 0.05
+done
+
+# Drive both established (38081) and unreplied (38082) sockets from LAN across
+# PPPoE recovery via a single Python process that pauses on a signal file.
+ip netns exec "${TAG}l" python3 -c '
+import os, socket, sys, time
+step_a, go_b, done_b = sys.argv[1], sys.argv[2], sys.argv[3]
+s_est = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s_est.settimeout(2)
+s_est.sendto(b"ping1", ("192.0.2.10", 38081))
+assert s_est.recvfrom(64)[0] == b"ok:ping1"
+
+s_unrep = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s_unrep.settimeout(2)
+s_unrep.sendto(b"ping1", ("192.0.2.10", 38082))
+
+open(step_a, "w").close()
+deadline = time.monotonic() + 5
+while not os.path.exists(go_b):
+    if time.monotonic() > deadline:
+        sys.exit(2)
+    time.sleep(0.02)
+
+s_est.sendto(b"ping2", ("192.0.2.10", 38081))
+assert s_est.recvfrom(64)[0] == b"ok:ping2"
+
+s_unrep.sendto(b"ping2", ("192.0.2.10", 38082))
+assert s_unrep.recvfrom(64)[0] == b"ok:ping2"
+
+open(done_b, "w").close()
+' "$TMP/fb.step_a" "$TMP/fb.go_b" "$TMP/fb.done_b" &
+FB_PID=$!
+PIDS="$PIDS $FB_PID"
+
+i=0
+while [ ! -e "$TMP/fb.step_a" ] || [ ! -e "$TMP/unrep.ready.got1" ]; do
+	i=$((i + 1))
+	[ "$i" -lt 60 ] || fail "fallback phase 1 did not reach WAN via MAP-E"
+	sleep 0.05
+done
+[ "$(obs_count out_udp_map)" -ge 2 ] && [ "$(obs_count out_udp_ppp)" = 0 ] ||
+	fail "PPPoE-down UDP flows did not fall back to MAP-E"
+
+# Restore PPPoE route in table 4600 and reset counters before phase 2.
+ip -n "${TAG}r" route add default via 198.51.100.2 dev pppoe-wan table 4600
+ip netns exec "${TAG}w" nft reset counters table inet obs >/dev/null
+: > "$TMP/fb.go_b"
+
+wait "$FB_PID" || fail "fallback UDP sockets failed after PPPoE recovery"
+wait "$UNREP_PID" || fail "unreplied UDP helper did not see matching MAP-E source after PPPoE recovery"
+[ "$(obs_count out_udp_map)" -ge 2 ] && [ "$(obs_count out_udp_ppp)" = 0 ] && [ "$(obs_count out_udp_ppp_wrong_src)" = 0 ] ||
+	fail "fallback MAP-E flows leaked onto PPPoE after recovery (map=$(obs_count out_udp_map) ppp=$(obs_count out_udp_ppp) wrong_src=$(obs_count out_udp_ppp_wrong_src))"
+
+# Fresh UDP flow after PPPoE recovery must still take pppoe-wan.
+ip netns exec "${TAG}w" nft reset counters table inet obs >/dev/null
+probe l udp "" 192.0.2.10 38081 || fail "new LAN UDP after PPPoE recovery failed"
+[ "$(obs_count out_udp_ppp)" -gt 0 ] && [ "$(obs_count out_udp_map)" = 0 ] ||
+	fail "new LAN UDP after PPPoE recovery did not use PPPoE"
+
+echo "PASS PPPoE inbound return routing (DNAT, router OUTPUT, rp_filter=0/1, MAP-E isolation, combined mode, PPPoE outage fallback recovery, fw4 isolation)"

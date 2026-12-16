@@ -460,10 +460,18 @@ Owned state:
 
 - `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`: chain `jp_ipoe_udp_pppoe` in
   `inet fw4`, prerouting at `mangle - 1` (plus `jp_ipoe_udp_pppoe_out` at `type
-  route hook output priority mangle` when `reply_via_pppoe` is enabled).
-  Selected new IPv4 flows from the `lan` L3 device to non-private unicast
+  route hook output priority mangle` when `reply_via_pppoe` is enabled, and
+  `jp_ipoe_udp_pppoe_post` at `postrouting` `mangle` when `udp_via_pppoe` or
+  `other_via_pppoe` is enabled). Selected new, unconfirmed (`ct status &
+  confirmed == 0`) IPv4 flows from the `lan` L3 device to non-private unicast
   destinations (and new flows arriving on the PPPoE device under
   `reply_via_pppoe`) get ct mark bit `0x10000000`, copied to the packet mark.
+  If PPPoE is down (such as during the boot window before PPPoE fallback is
+  restored, or during a PPPoE reconnect) and an unconfirmed marked flow falls
+  back to `map-<cfg>`, `jp_ipoe_udp_pppoe_post` clears bit `0x10000000` before
+  SNAT and conntrack confirmation; the `confirmed` guard also keeps later
+  unreplied packets of that flow from being re-marked once PPPoE recovers, so
+  flows already SNATed to the MAP-E address are never steered out `pppoe-wan`.
   The bit is outside fw4/Tailscale's `0x00ff0000`.
 - `network.jp_ipoe_udp_local_rule` (`fwmark 0x10000000/0x10000000 lookup main`,
   `suppress_prefixlength 0`, priority 4599, installed only when

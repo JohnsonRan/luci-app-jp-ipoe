@@ -627,9 +627,13 @@ find_pppoe_device() {
 
 # fw4 include inside table inet fw4. Classify selected new LAN IPv4 flows and,
 # when enabled, new flows arriving on PPPoE; restore the shared routing bit.
+# Guard LAN classification with `ct status & confirmed == 0` and clear the bit
+# in postrouting if an unconfirmed flow fell back to MAP-E while PPPoE was down,
+# so flows already SNATed on MAP-E are never steered onto PPPoE once it recovers.
 render_udp_split_nft() {
-	local lan_dev="$1" pppoe_dev="$2" ports dport="" lan mark
+	local lan_dev="$1" pppoe_dev="$2" ports dport="" lan new_lan mark
 	lan="iifname \"$lan_dev\" meta nfproto ipv4"
+	new_lan="$lan ct state new ct status & confirmed == 0"
 	mark="ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | $UDP_SPLIT_MARK"
 	cat <<EOF
 # Managed by luci-app-jp-ipoe (PPPoE split routing); regenerated on Apply.
@@ -639,15 +643,15 @@ EOF
 	if [ "$UDP_VIA_PPPOE" = 1 ]; then
 		ports="$(printf '%s' "$UDP_PPPOE_EXCLUDE_PORTS" | awk '{ $1 = $1; gsub(/ /, ", "); print }')"
 		[ -z "$ports" ] || dport="udp dport != { $ports } "
-		printf '\t%s\n' "$lan ct state new meta l4proto udp ${dport}$mark"
+		printf '\t%s\n' "$new_lan meta l4proto udp ${dport}$mark"
 	fi
 	# Keep PPTP and IPsec on one public address, even if the general UDP
 	# policy excludes IKE or NAT-T.
 	if [ "$OTHER_VIA_PPPOE" = 1 ]; then
 		cat <<EOF
-	$lan ct state new meta l4proto != { tcp, udp, icmp } $mark
-	$lan ct state new tcp dport 1723 $mark
-	$lan ct state new udp dport { 500, 4500 } $mark
+	$new_lan meta l4proto != { tcp, udp, icmp } $mark
+	$new_lan tcp dport 1723 $mark
+	$new_lan udp dport { 500, 4500 } $mark
 EOF
 	fi
 	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
@@ -663,6 +667,14 @@ EOF
 	else
 		cat <<EOF
 	$lan ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK meta mark set meta mark | $UDP_SPLIT_MARK
+}
+EOF
+	fi
+	if [ "$UDP_VIA_PPPOE" = 1 ] || [ "$OTHER_VIA_PPPOE" = 1 ]; then
+		cat <<EOF
+chain jp_ipoe_udp_pppoe_post {
+	type filter hook postrouting priority mangle; policy accept;
+	oifname "map-$MAPE_IFACE" meta nfproto ipv4 ct status & confirmed == 0 ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK ct mark set ct mark ^ $UDP_SPLIT_MARK
 }
 EOF
 	fi
@@ -822,7 +834,8 @@ remove_managed_includes() {
 		nft list chain inet fw4 jp_ipoe_mss_clamp >/dev/null 2>&1 ||
 			nft list chain inet fw4 jp_ipoe_mss_clamp_out >/dev/null 2>&1 ||
 			nft list chain inet fw4 jp_ipoe_udp_pppoe >/dev/null 2>&1 ||
-			nft list chain inet fw4 jp_ipoe_udp_pppoe_out >/dev/null 2>&1 || return 0
+			nft list chain inet fw4 jp_ipoe_udp_pppoe_out >/dev/null 2>&1 ||
+			nft list chain inet fw4 jp_ipoe_udp_pppoe_post >/dev/null 2>&1 || return 0
 	fi
 	fw4 reload 2>/dev/null || { log_err "Cannot reload fw4 after removing managed includes."; return 1; }
 	log "Removed managed firewall includes."

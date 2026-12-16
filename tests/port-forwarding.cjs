@@ -1993,14 +1993,16 @@ udp_split_is_current || fail other-not-current
 [ "$(cat "$U/network.jp_ipoe_udp_rule.mark")" = 0x10000000/0x10000000 ] || fail other-mark
 check_other_rules() {
  for match in 'meta l4proto != { tcp, udp, icmp }' 'tcp dport 1723' 'udp dport { 500, 4500 }'; do
-  grep -Fq "iifname \"br-lan\" meta nfproto ipv4 ct state new $match ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | 0x10000000" "$UDP_SPLIT_NFT" || fail "missing guarded $match"
+  grep -Fq "iifname \"br-lan\" meta nfproto ipv4 ct state new ct status & confirmed == 0 $match ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | 0x10000000" "$UDP_SPLIT_NFT" || fail "missing guarded $match"
  done
+ grep -Fxq 'chain jp_ipoe_udp_pppoe_post {' "$UDP_SPLIT_NFT" || fail missing-post-chain
+ grep -Fq 'oifname "map-wan6mape" meta nfproto ipv4 ct status & confirmed == 0 ct mark & 0x10000000 == 0x10000000 ct mark set ct mark ^ 0x10000000' "$UDP_SPLIT_NFT" || fail missing-post-clear
  [ "$(grep -c 'meta mark set' "$UDP_SPLIT_NFT")" = 1 ] || fail shared-mark
  [ ! -e "$U/network.jp_ipoe_udp_local_rule" ] || fail unexpected-local-rule
  [ "$(ls "$U" | wc -l)" -eq 8 ] || fail unexpected-uci
 }
 check_other_rules
-[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 3 ] || fail other-marked-ordinary-udp
+[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 4 ] || fail other-marked-ordinary-udp
 UDP_PPPOE_EXCLUDE_PORTS='53 500 4500'
 udp_split_is_current || fail inactive-exclusions-changed-state
 UDP_VIA_PPPOE=1
@@ -2013,9 +2015,13 @@ OTHER_VIA_PPPOE=0
 udp_split_is_current && fail disable-other-unseen
 UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
 apply_udp_split || fail apply
-[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 1 ] || fail stale-other-rules
-grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new meta l4proto udp udp dport != { 53, 123, 443 } ip daddr != {' "$UDP_SPLIT_NFT" || fail rule
+[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 2 ] || fail stale-other-rules
+grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new ct status & confirmed == 0 meta l4proto udp udp dport != { 53, 123, 443 } ip daddr != {' "$UDP_SPLIT_NFT" || fail rule
 grep -Fq 'ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail mark-rule
+grep -Fq 'oifname "map-wan6mape" meta nfproto ipv4 ct status & confirmed == 0 ct mark & 0x10000000 == 0x10000000 ct mark set ct mark ^ 0x10000000' "$UDP_SPLIT_NFT" || fail udp-post-clear
+MAPE_IFACE=ip4map
+udp_split_is_current && fail udp-mape-rename-unseen
+MAPE_IFACE=wan6mape
 [ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail route-iface
 [ "$(cat "$U/network.jp_ipoe_udp_rule.mark")" = 0x10000000/0x10000000 ] || fail rule-mark
 [ "$(cat "$U/network.jp_ipoe_udp_rule.lookup")" = "$(cat "$U/network.jp_ipoe_udp_route.table")" ] || fail table-mismatch
@@ -2084,6 +2090,7 @@ udp_split_is_current || fail reply-not-current
 grep -Fq 'iifname "pppoe-wan" meta nfproto ipv4 ct state new ct mark set ct mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-ingress-mark
 grep -Fq 'iifname != "lo" iifname != "map-wan6mape" meta nfproto ipv4 ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-restore-rule
 grep -Fxq 'chain jp_ipoe_udp_pppoe_out {' "$UDP_SPLIT_NFT" || fail reply-output-chain
+grep -q 'jp_ipoe_udp_pppoe_post' "$UDP_SPLIT_NFT" && fail reply-only-post-chain
 grep -Fxq '	type route hook output priority mangle; policy accept;' "$UDP_SPLIT_NFT" || fail reply-output-hook
 grep -Fq 'meta nfproto ipv4 ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-output-rule
 [ "$(cat "$U/network.jp_ipoe_udp_local_rule.lookup")" = main ] || fail local-rule-lookup
@@ -2107,8 +2114,9 @@ network_get_device() { [ "$2" = lan ] || return 1; export "$1=br-lan"; }
 UDP_VIA_PPPOE=1; OTHER_VIA_PPPOE=1; UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
 apply_udp_split || fail apply-all-three
 grep -Fq 'iifname "pppoe-wan" meta nfproto ipv4 ct state new ct mark set ct mark | 0x10000000' "$UDP_SPLIT_NFT" || fail all-three-reply
-grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new meta l4proto udp udp dport != { 53, 123, 443 }' "$UDP_SPLIT_NFT" || fail all-three-udp
+grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new ct status & confirmed == 0 meta l4proto udp udp dport != { 53, 123, 443 }' "$UDP_SPLIT_NFT" || fail all-three-udp
 grep -Fq 'tcp dport 1723' "$UDP_SPLIT_NFT" || fail all-three-other
+grep -Fxq 'chain jp_ipoe_udp_pppoe_post {' "$UDP_SPLIT_NFT" || fail all-three-post-chain
 [ "$(grep -c 'meta mark set' "$UDP_SPLIT_NFT")" = 2 ] || fail all-three-restore-count
 udp_split_is_current || fail all-three-not-current
 REPLY_VIA_PPPOE=0
@@ -2215,6 +2223,9 @@ remove_managed_includes || fail idempotent
 : > "$L"; LIVE_CHAIN=jp_ipoe_udp_pppoe_out
 remove_managed_includes 2>/dev/null || fail live-output-chain-removal
 grep -Fxq 'fw4 reload' "$L" || fail missing-output-chain-reload
+: > "$L"; LIVE_CHAIN=jp_ipoe_udp_pppoe_post
+remove_managed_includes 2>/dev/null || fail live-post-chain-removal
+grep -Fxq 'fw4 reload' "$L" || fail missing-post-chain-reload
 setup_firewall() { :; }; setup_pppoe_fallback_metrics() { :; }; apply_udp_split() { :; }
 apply_firewall_config 2>/dev/null || fail pipeline
 mss_clamp_is_current || fail pipeline-skipped-clamp
