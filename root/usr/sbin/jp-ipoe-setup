@@ -1046,7 +1046,7 @@ validate_interface_roles() {
 }
 
 validate_config() {
-	local port
+	local port stats_out
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
@@ -1080,8 +1080,12 @@ validate_config() {
 		nft) ;;
 		kmod)
 			if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-				! mape-snat-ctl stats >/dev/null 2>&1; then
+				! stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
 				log_err "SNAT backend 'kmod' requires kmod-mape-snat (loaded) and mape-snat-ctl."
+				return 1
+			fi
+			if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
+				log_err "UDP Endpoint-Independent Mapping requires a newer kmod-mape-snat and mape-snat-ctl (reload the module or reboot after upgrading)."
 				return 1
 			fi
 			;;

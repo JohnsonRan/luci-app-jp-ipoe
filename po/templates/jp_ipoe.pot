@@ -184,6 +184,10 @@ msgstr ""
 msgid "Device IPv6 Address"
 msgstr ""
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:440
+msgid "Disabled"
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:401
 msgid "Disconnected"
 msgstr ""
@@ -207,6 +211,14 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:460
 msgid "Enable at Boot"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:437
+msgid "Enabled"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:436
+msgid "Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:701
@@ -573,6 +585,10 @@ msgstr ""
 msgid "Reserved IPv4 Ports"
 msgstr ""
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E."
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
 msgid "Route Other Protocols via PPPoE"
 msgstr ""
@@ -683,6 +699,11 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:318
 msgid "This saves the settings and reruns the full setup, even if nothing changed. Use it when MAP-E looks connected but traffic fails."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:430
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+msgid "UDP Endpoint-Independent Mapping"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:578

@@ -36,8 +36,10 @@ sel = selectors.DefaultSelector()
 tcp = socket.socket(); tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 tcp.bind(("198.51.100.1", 9000)); tcp.listen(64); tcp.setblocking(False)
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("198.51.100.1", 9001))
+udp2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp2.bind(("198.51.100.1", 9002))
 sel.register(tcp, selectors.EVENT_READ, "accept")
 sel.register(udp, selectors.EVENT_READ, "udp")
+sel.register(udp2, selectors.EVENT_READ, "udp")
 print("READY", flush=True)
 while True:
     for key, _ in sel.select():
@@ -45,7 +47,7 @@ while True:
             conn, _ = tcp.accept(); conn.setblocking(False)
             sel.register(conn, selectors.EVENT_READ, "tcp")
         elif key.data == "udp":
-            _, peer = udp.recvfrom(64); udp.sendto(("%s:%d" % peer).encode(), peer)
+            _, peer = key.fileobj.recvfrom(64); key.fileobj.sendto(("%s:%d" % peer).encode(), peer)
         else:
             try: data = key.fileobj.recv(64)
             except OSError: data = b""
@@ -73,6 +75,13 @@ for line in sys.stdin:
             for _ in range(req["n"]):
                 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3)
                 u.sendto(b"?", ("198.51.100.1", 9001)); out.append(u.recv(64).decode()); u.close()
+        elif op == "udp_eim":
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3)
+            u.bind(("10.0.0.2", 0))
+            u.sendto(b"?", ("198.51.100.1", 9001)); r1 = u.recv(64).decode()
+            u.sendto(b"?", ("198.51.100.1", 9002)); r2 = u.recv(64).decode()
+            u.close()
+            out = [r1, r2]
         elif op == "new_tcp":
             out = []
             for _ in range(req["n"]):
@@ -155,13 +164,19 @@ class Lab:
         check(res['ok'], 'client %s failed: %s' % (req, res.get('error')))
         return res['out']
 
-    def helper(self, action, backend=''):
+    def helper(self, action, backend='', eim=False, expect_fail=False):
         call = ("apply_rules test map-test %s '%s'" % (PUBLIC, PORTSETS)
                 if action == 'apply' else 'teardown_rules test')
-        script = self.functions + '\nJP_IPOE_SNAT_BACKEND=%s\n%s\n' % (backend, call)
+        script = (self.functions +
+                  '\nJP_IPOE_SNAT_BACKEND=%s\nJP_IPOE_SNAT_EIM=%s\n%s\n' %
+                  (backend, '1' if eim else '0', call))
         res = subprocess.run(['ip', 'netns', 'exec', self.router, 'sh', '-s'], input=script,
                              text=True, capture_output=True, timeout=30, env=self.env)
-        check(res.returncode == 0, '%s %s failed: %s' % (action, backend, res.stderr))
+        if expect_fail:
+            check(res.returncode != 0, '%s %s unexpectedly succeeded' % (action, backend))
+        else:
+            check(res.returncode == 0, '%s %s failed: %s' % (action, backend, res.stderr))
+        return res
 
     def ctl(self, *args, check_rc=True):
         return subprocess.run(['ip', 'netns', 'exec', self.router, 'mape-snat-ctl', *args],
@@ -219,6 +234,45 @@ def main():
         check(lab.new_flows() == 6, 'kmod backend: new flows not all mapped by mape_snat')
         b = lab.call(op='hold', name='b')
         print('PASS: nft -> kmod keeps the old connection and maps new flows in the module')
+
+        stats = json.loads(lab.ctl('--json', 'stats').stdout)
+        if 'eim_hits' in stats:
+            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+            check(pol.get('eim_udp') is False, 'expected eim_udp=false, got %r' % (pol,))
+
+            lab.helper('apply', 'kmod', eim=True)
+            check(lab.state() == (False, True), 'kmod eim state %s' % (lab.state(),))
+            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+            check(pol.get('eim_udp') is True, 'expected eim_udp=true, got %r' % (pol,))
+            check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim enable')
+            check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim enable')
+
+            before_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
+            peers = lab.call(op='udp_eim')
+            check(len(peers) == 2 and peers[0] == peers[1],
+                  'udp_eim mapped same local port to distinct public peers: %s' % (peers,))
+            ip, port = peers[0].split(':')
+            check(ip == PUBLIC and int(port) in ALLOWED, 'unexpected eim mapping %s' % peers[0])
+            after_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
+            check(after_hits > before_hits, 'eim_hits did not increase (%d -> %d)' % (before_hits, after_hits))
+
+            lab.helper('apply', 'kmod', eim=False)
+            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+            check(pol.get('eim_udp') is False, 'expected eim_udp=false after disable, got %r' % (pol,))
+            check(json.loads(lab.ctl('--json', 'stats').stdout).get('eim_active') == 0,
+                  'expected eim_active=0 after EIM disable drain')
+            check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim disable')
+            check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim disable')
+            print('PASS: kmod --eim toggle preserves existing flows and keeps one public UDP port across destinations')
+        else:
+            check(os.environ.get('REQUIRE_EIM') != '1',
+                  'REQUIRE_EIM=1 but mape-snat-ctl stats lacks eim_hits')
+            res = lab.helper('apply', 'kmod', eim=True, expect_fail=True)
+            check('ERROR:' in res.stderr, 'missing ERROR diagnostic on unsupported EIM: %r' % (res.stderr,))
+            check(lab.state() == (False, True), 'failed EIM toggle altered backend state: %s' % (lab.state(),))
+            check(lab.call(op='ask', name='a') == a, 'failed EIM toggle disrupted nft connection')
+            check(lab.call(op='ask', name='b') == b, 'failed EIM toggle disrupted kmod connection')
+            print('SKIP: kmod without EIM support (verified fail-closed on eim=1)')
 
         lab.helper('apply', 'nft')
         check(lab.state() == (True, False), 'nft switchback state %s' % (lab.state(),))

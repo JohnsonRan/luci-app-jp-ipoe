@@ -191,6 +191,10 @@ msgstr "デバイス"
 msgid "Device IPv6 Address"
 msgstr "デバイスの IPv6 アドレス"
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:440
+msgid "Disabled"
+msgstr "無効"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:401
 msgid "Disconnected"
 msgstr "未接続"
@@ -215,6 +219,14 @@ msgstr "経過時間"
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:460
 msgid "Enable at Boot"
 msgstr "起動時に有効化"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:437
+msgid "Enabled"
+msgstr "有効"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:436
+msgid "Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)"
+msgstr "有効 (アクティブ %d、ヒット %d、ミス %d、競合 %d)"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:701
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:786
@@ -580,6 +592,10 @@ msgstr "変更がなくてもセットアップ全体をもう一度実行しま
 msgid "Reserved IPv4 Ports"
 msgstr "予約済み IPv4 ポート"
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E."
+msgstr "LAN ホストが同じローカル ポートから複数の宛先に UDP を送信するとき、同じパブリック ポートを再利用します (Port-Restricted Cone NAT)。ファイアウォールをバイパスせずに P2P ゲームや音声通話の接続性を改善し、ポート プールが埋まった場合もポート共有を許可します。新しいバージョンの kmod-mape-snat と mape-snat-ctl が必要です。適用時に反映され、MAP-E は再起動しません。"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
 msgid "Route Other Protocols via PPPoE"
 msgstr "その他のプロトコルを PPPoE 経由で送信"
@@ -691,6 +707,11 @@ msgstr "LAN のサービスがインターネットに公開されます。先�
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:318
 msgid "This saves the settings and reruns the full setup, even if nothing changed. Use it when MAP-E looks connected but traffic fails."
 msgstr "設定を保存し、変更がなくてもセットアップ全体をもう一度実行します。MAP-E が接続済みに見えるのに通信できない場合に使用してください。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:430
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
+msgid "UDP Endpoint-Independent Mapping"
+msgstr "UDP エンドポイント非依存マッピング"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:578
 msgid "UDP Ports Kept on MAP-E"

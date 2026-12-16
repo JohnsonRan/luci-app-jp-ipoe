@@ -365,7 +365,16 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 `jpipoe_<cfg>`'s `0`) via `mape-snat-ctl set` before removing any existing
 `jpipoe_<cfg>` table, and conversely installs `jpipoe_<cfg>` before calling
 `mape-snat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
-If capability checks fail (`mape-snat-ctl` missing or module not loaded),
+When `snat_eim` is enabled (`1`) alongside `'kmod'`, both `validate_config` and
+`apply_rules` check `mape-snat-ctl stats` for `eim_hits=` before making changes
+and fail closed if the running module or CLI is too old; `jp-ipoe-map-nft`
+passes `--eim` to `mape-snat-ctl set` only when `snat_eim` is `1` (preserving
+compatibility with older `mape-snat-ctl`), then verifies `mape-snat-ctl get
+--ifname` reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
+Changing `snat_eim` takes effect hot via `refresh_snat_reservations` without
+restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` from `mape-snat-ctl get`
+and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If capability
+checks fail (`mape-snat-ctl` missing, module not loaded, or EIM unsupported),
 `validate_config` and `apply_rules` abort before changing live state.
 
 The stock handler of `map` 8 and later (openwrt/openwrt#26179) writes its own
