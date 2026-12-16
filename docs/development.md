@@ -358,7 +358,9 @@ per-range SNAT rules to `/var/run/map-portsets/map-<cfg>.nft` and
 `chains/map-<cfg>.nft`, which fw4 includes. Such files survive until reboot
 if the stock handler ran before this one was installed, and the next fw4
 reload would add rules that ignore forwarding reservations. Setup and
-teardown remove only the files for their own map.
+teardown remove only the files for their own map. Either live include on disk
+also forces a full Apply after an upgrade, even when the patched handler has
+already been reinstalled.
 
 ### MediaTek vendor HNAT
 
@@ -366,9 +368,17 @@ The vendor `mtkhnat` driver (for example GL.iNet firmware) offloads ipip6
 tunnels as DS-Lite unless `/sys/kernel/debug/hnat/mape_toggle` is 1. In
 DS-Lite mode, IPv4 downloads from LAN clients stall after roughly 50-130 KB
 once the hardware binds the flow, while downloads on the router work. MAP-E
-setup writes 1 before publishing the tunnel. The write is idempotent; a
-failure is logged, not fatal. Mainline `mtk_ppe` has no such file, so this is
-a no-op there.
+setup writes 1 only for the configured interface and WAN6, before publishing.
+The switch affects all PPEs and disables DS-Lite offload. Skip it if DS-Lite
+is up or pending, or netifd state cannot be verified. Concurrent hardware
+offload of both tunnel types is not supported.
+
+The driver may log the old mode to the kernel instead of returning it. Leave
+a readable 1 alone; otherwise track our switch in `/var/run/jp-ipoe-hnat-mape`.
+The last MAP-E teardown restores the driver default (0), not an assumed
+readback value. Stop retries cleanup if netifd lost the interface. Keep the
+marker on uncertain peer state or failed reset. A failed switch warns but
+does not block publication. Mainline `mtk_ppe` has no such switch.
 
 ### UDP via PPPoE and TCP conntrack tuning
 

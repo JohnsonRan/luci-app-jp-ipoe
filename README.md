@@ -212,7 +212,7 @@ logread -e jp-ipoe
 | WAN6 has no global IPv6 | Check the WAN device, DHCPv6 interface and logs. Setup handles the NTT DUID-LL client ID automatically. If PPPoE recovery failed, check its interface state too. |
 | Preview cannot resolve parameters | WAN6 must already have global IPv6. If it does, your prefix may be outside the bundled lookup; obtain matching manual parameters. |
 | MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
-| On MediaTek vendor firmware, LAN IPv4 downloads stall after a few dozen KB | Setup switches the vendor HNAT driver to MAP-E mode. Look for `Cannot switch MediaTek HNAT` in `logread`. |
+| On MediaTek vendor firmware, LAN IPv4 downloads stall after a few dozen KB | Check `logread` for `MediaTek HNAT`. The global switch cannot offload MAP-E and DS-Lite together. Setup skips it if DS-Lite is active; the last MAP-E teardown resets a package-managed switch to DS-Lite mode. |
 | LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
 | Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
 | Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
