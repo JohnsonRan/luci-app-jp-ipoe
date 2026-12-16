@@ -32,11 +32,13 @@
 #
 #DONT_SNAT_TO="2938 7088 10233"
 
-JP_IPOE_PATCH_VERSION="2026.12.15.4"
+JP_IPOE_PATCH_VERSION="2026.12.16.2"
 JP_IPOE_MAP_HELPER="/usr/libexec/jp-ipoe-map-nft"
 # Upper bound in seconds for the CE address DAD wait. DAD lasts dad_transmits x
 # RetransTimer; NTT NGN advertises a 10s RetransTimer, so about 10-11s there.
 JP_IPOE_CE_DAD_WAIT="15"
+# Per-map SNAT files that fw4 includes for the stock handler of map-8 and later.
+JP_IPOE_STOCK_PORTSETS="/var/run/map-portsets"
 
 
 [ -n "$INCLUDE_ONLY" ] || {
@@ -51,6 +53,16 @@ JP_IPOE_CE_DAD_WAIT="15"
 jp_ipoe_run_helper() {
 	[ -f "$JP_IPOE_MAP_HELPER" ] || return 1
 	sh "$JP_IPOE_MAP_HELPER" "$@"
+}
+
+# The stock handler can leave SNAT rules for this map in fw4 include files
+# (until reboot, if it ran before this handler was installed). The next fw4
+# reload would add them next to the jpipoe table, ignoring reservations.
+jp_ipoe_drop_stock_portsets() {
+	local f
+	for f in "$JP_IPOE_STOCK_PORTSETS/map-$1.nft" "$JP_IPOE_STOCK_PORTSETS/chains/map-$1.nft"; do
+		rm -f "$f" "$f.tmp"
+	done
 }
 
 # netifd puts the CE address on the PD interface through the "<cfg>_" alias.
@@ -123,6 +135,8 @@ proto_map_setup() {
 	json_get_vars rule ipaddr ip4prefixlen ip6prefix ip6prefixlen peeraddr ealen psidlen psid offset
 
 	[ "$zone" = "-" ] && zone=""
+
+	jp_ipoe_drop_stock_portsets "$cfg"
 
 	[ -z "$maptype" ] && maptype="map-e"
 	[ -z "$ip4prefixlen" ] && ip4prefixlen=32
@@ -296,6 +310,7 @@ proto_map_setup() {
 		fi
 	fi
 
+	[ "$maptype" = "map-e" ] && jp_ipoe_hnat_enable "$cfg" "$tunlink"
 	proto_send_update "$cfg"
 }
 
@@ -319,7 +334,9 @@ proto_map_teardown() {
 	esac
 
 	jp_ipoe_run_helper teardown "$cfg" >/dev/null 2>&1
-	rm -f /tmp/map-$cfg.rules
+	jp_ipoe_drop_stock_portsets "$cfg"
+	rm -f /tmp/map-$cfg.rules || return 1
+	jp_ipoe_hnat_release "$cfg"
 }
 
 proto_map_init_config() {

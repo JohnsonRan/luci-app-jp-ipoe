@@ -33,6 +33,78 @@ jp_ipoe_config_load() {
 	config_get UDP_PPPOE_EXCLUDE_PORTS config udp_pppoe_exclude_ports "53 123 443"
 }
 
+# Vendor mtkhnat has one mode for all PPEs. Mainline mtk_ppe has no switch.
+JP_IPOE_HNAT_MAPE="/sys/kernel/debug/hnat/mape_toggle"
+JP_IPOE_HNAT_OWNED="/var/run/jp-ipoe-hnat-mape"
+
+# Inspect live interfaces, not just /tmp/map-*.rules: even a failed mapcalc
+# leaves a rule file. Never switch modes on a failed or incomplete inspection.
+jp_ipoe_hnat_peers() {
+	local data
+	data="$(ubus call network.interface dump 2>/dev/null)" || return 1
+	ucode -e '
+		let d = json(ARGV[0]);
+		if (type(d) != "object" || type(d.interface) != "array" ||
+		    length(filter(d.interface, i => type(i) != "object" ||
+		        type(i.interface) != "string" || type(i.up) != "bool" ||
+		        type(i.pending) != "bool" || ((i.up || i.pending) &&
+		        (type(i.proto) != "string" || !length(i.interface)))))) exit(1);
+		let peers = filter(d.interface, i => i.proto == ARGV[1] &&
+		    i.interface != ARGV[2] && (i.up || i.pending));
+		// A pending MAP may still have an old rule file.
+		print(join(" ", map(peers, i => i.pending ? "?" : i.interface)));
+	' "$data" "$1" "$2" 2>/dev/null
+}
+
+# Isolate config_load from netifd's pending protocol update. Only the
+# configured MAP-E tunnel may take over the global DS-Lite offload mode.
+jp_ipoe_hnat_enable() (
+	[ -e "$JP_IPOE_HNAT_MAPE" ] || exit 0
+	config_load jp_ipoe || exit 0
+	config_get managed config mape_iface wan6mape
+	config_get wan6 config wan6_iface wan6
+	[ "$1" = "$managed" ] && [ "$2" = "$wan6" ] || exit 0
+	peers="$(jp_ipoe_hnat_peers dslite)" && [ -z "$peers" ] || {
+		echo "Leaving MediaTek HNAT unchanged: cannot rule out active DS-Lite" >&2
+		exit 0
+	}
+	# Some drivers only log the value on read. Preserve a readable pre-set 1.
+	[ "$(cat "$JP_IPOE_HNAT_MAPE" 2>/dev/null)" != 1 ] || exit 0
+	# Do not change the hardware if we cannot track it for cleanup.
+	new_owner=0
+	if [ ! -f "$JP_IPOE_HNAT_OWNED" ]; then
+		touch "$JP_IPOE_HNAT_OWNED" || { echo "Cannot record MediaTek HNAT switch" >&2; exit 0; }
+		new_owner=1
+	fi
+	if ! echo 1 > "$JP_IPOE_HNAT_MAPE"; then
+		[ "$new_owner" != 1 ] || rm -f "$JP_IPOE_HNAT_OWNED"
+		echo "Cannot switch MediaTek HNAT to MAP-E mode; offloaded LAN IPv4 flows may stall" >&2
+	fi
+	exit 0
+)
+
+# A later teardown (including an unmanaged map) may be the last user. Skip
+# the interface currently being torn down; Stop also retries without a skip.
+jp_ipoe_hnat_release() (
+	[ -f "$JP_IPOE_HNAT_OWNED" ] && [ -e "$JP_IPOE_HNAT_MAPE" ] || exit 0
+	peers="$(jp_ipoe_hnat_peers map "$1")" || {
+		echo "Cannot verify remaining MAP interfaces; leaving MediaTek HNAT unchanged" >&2
+		exit 0
+	}
+	set -f
+	for peer in $peers; do
+		case "$peer" in *[!a-zA-Z0-9_]*) exit 0 ;; esac
+		[ -f "/tmp/map-$peer.rules" ] && read -r rule < "/tmp/map-$peer.rules" || exit 0
+		case "$rule" in rule=type=lw4o6,*|rule=type=map-t,*) ;; *) exit 0 ;; esac
+	done
+	if echo 0 > "$JP_IPOE_HNAT_MAPE"; then
+		rm -f "$JP_IPOE_HNAT_OWNED"
+	else
+		echo "Cannot restore MediaTek HNAT to DS-Lite mode" >&2
+	fi
+	exit 0
+)
+
 # Per-rule defaults; forward sections are created only by explicit user action.
 jp_forward_load_rule() {
 	config_get JP_F_IFACE "$1" iface ""

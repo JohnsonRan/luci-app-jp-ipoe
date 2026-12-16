@@ -9,7 +9,10 @@ const root = path.resolve(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jp-forward-')).replace(/\\/g, '/');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const stripSources = s => s.replace(/^\. .*$/gm, '');
-const library = stripSources(read('root/usr/share/jp-ipoe/config.sh')) + '\n' +
+const library = stripSources(read('root/usr/share/jp-ipoe/config.sh'))
+  .replaceAll('/tmp/map-', tmp + '/map-')
+  .replaceAll('/sys/kernel/debug/hnat/', tmp + '/hnat/')
+  .replaceAll('/var/run/jp-ipoe-hnat-mape', tmp + '/hnat-owner') + '\n' +
   stripSources(read('root/usr/share/jp-ipoe/forward.sh')).replaceAll('/proc/net/', tmp + '/proc/');
 const command = stripSources(read('root/usr/libexec/jp-ipoe-forward')).split('\njp_ipoe_config_load\ncase ')[0]
   .replaceAll('/proc/sys/kernel/random/uuid', tmp + '/uuid');
@@ -421,7 +424,8 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
 
   const protocol = read('root/usr/share/jp-ipoe/map.sh')
     .replace(/^\. \/usr\/share\/jp-ipoe\/forward\.sh$/m, '')
-    .replaceAll('/tmp/map-', tmp + '/map-');
+    .replaceAll('/tmp/map-', tmp + '/map-')
+    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
   const protocolMocks = `
 json_get_vars() { local v; for v in "$@"; do case "$v" in
  maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
@@ -510,6 +514,98 @@ for STATUS in 4 0 1; do
  [ "$CLEAN" = 'teardown test' ] || fail missing-snat-cleanup
  if [ "$STATUS" = 4 ]; then [ -z "$DOWN" ] || fail missing-alias; else [ "$DOWN" = test_ ] || fail skipped-cleanup; fi
 done
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
+
+  run('MAP handler drops only its own stock portset includes on setup and teardown', protocolMocks + `
+jp_ipoe_run_helper() { :; }
+proto_send_update() { :; }
+P="$TEST_TMP/map-portsets"
+own='map-wan6mape.nft map-wan6mape.nft.tmp chains/map-wan6mape.nft chains/map-wan6mape.nft.tmp'
+stock() { mkdir -p "$P/chains"; for f in $own map-other.nft chains/map-other.nft; do : > "$P/$f"; done; }
+stock_gone() {
+ for f in $own; do [ ! -e "$P/$f" ] || fail "stale $f after $1"; done
+ [ -e "$P/map-other.nft" ] && [ -e "$P/chains/map-other.nft" ] || fail "foreign portsets removed by $1"
+}
+stock
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup
+stock_gone setup
+stock; ubus() { return 4; }
+proto_map_teardown wan6mape
+stock_gone teardown
+exit 0
+`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
+
+  run('MAP-E setup switches mtkhnat to MAP-E mode before publishing; a failed switch only warns', protocolMocks + `
+jp_ipoe_run_helper() { :; }
+DUMP='{"interface":[]}'
+ubus() {
+ case "$*" in
+  'call network.interface dump') echo "$DUMP";;
+  '-S list '*) return 4;;
+  'call network add_dynamic '*) return 0;;
+  *) fail "unexpected ubus $*";;
+ esac
+}
+T="$TEST_TMP/hnat/mape_toggle"
+mkdir -p "$TEST_TMP/hnat"; echo 0 > "$T"
+proto_send_update() { [ "$(cat "$T")" = 1 ] || fail published-before-hnat-switch; PUBLISHED=1; }
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup
+[ "$PUBLISHED" = 1 ] || fail not-published
+[ -f "$JP_IPOE_HNAT_OWNED" ] || fail missing-owner
+proto_send_update() { PUBLISHED=1; }
+DUMP='{"interface":[{"interface":"other","proto":"map","up":true,"pending":false}]}'
+echo 'rule=type=map-e,ipv6prefix=240b:10::' > "$TEST_TMP/map-other.rules"
+proto_map_teardown wan6mape || fail first-teardown
+[ "$(cat "$T")" = 1 ] && [ -f "$JP_IPOE_HNAT_OWNED" ] || fail disrupted-other-map
+proto_map_teardown other || fail last-teardown
+[ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail last-map-did-not-restore
+DUMP='{"interface":[]}'
+jp_ipoe_hnat_enable other wan6
+jp_ipoe_hnat_enable wan6mape foreign
+[ "$(cat "$T")" = 0 ] || fail unmanaged-switch
+DUMP='{"interface":[{"interface":"ds","proto":"dslite","up":true,"pending":false}]}'
+jp_ipoe_hnat_enable wan6mape wan6
+[ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail disrupted-dslite
+DUMP='{"interface":[]}'
+echo 1 > "$T"
+jp_ipoe_hnat_enable wan6mape wan6
+jp_ipoe_hnat_release
+[ "$(cat "$T")" = 1 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail took-over-preset
+: > "$T" # vendor seq_read reports the mode only to the kernel log
+jp_ipoe_hnat_enable wan6mape wan6
+DUMP='{}'
+jp_ipoe_hnat_release
+[ "$(cat "$T")" = 1 ] && [ -f "$JP_IPOE_HNAT_OWNED" ] || fail reset-on-unknown-state
+DUMP='{"interface":[{"interface":"other","proto":"map","up":false,"pending":true}]}'
+jp_ipoe_hnat_release
+[ "$(cat "$T")" = 1 ] || fail reset-while-pending
+echo 'rule=type=lw4o6,ipv6prefix=240b:10::' > "$TEST_TMP/map-other.rules"
+jp_ipoe_hnat_release
+[ "$(cat "$T")" = 1 ] || fail pending-relied-on-previous-rule
+DUMP='{"interface":[{"interface":"other","proto":"map","up":true,"pending":false}]}'
+rm "$T"; mkdir "$T"
+jp_ipoe_hnat_release
+[ -f "$JP_IPOE_HNAT_OWNED" ] || fail lost-owner-on-reset-failure
+rmdir "$T"; echo 1 > "$T"
+jp_ipoe_hnat_release
+[ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail ignored-retry
+DUMP='{"interface":[]}'
+rm -f "$T"; PUBLISHED=
+proto_map_setup wan6mape wan6mape >/dev/null || fail setup-without-hnat
+[ "$PUBLISHED" = 1 ] && [ ! -e "$T" ] || fail created-hnat-switch
+mkdir "$T"; PUBLISHED=
+proto_map_setup wan6mape wan6mape >/dev/null 2>"$TEST_TMP/hnat-warn" || fail hnat-failure-fatal
+[ "$PUBLISHED" = 1 ] || fail hnat-failure-blocked-publish
+warn="$(cat "$TEST_TMP/hnat-warn")"
+case "$warn" in *'Cannot switch MediaTek HNAT'*) ;; *) fail "silent hnat failure: $warn";; esac
+[ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail claimed-failed-switch
+rmdir "$T"; echo 0 > "$T"; PUBLISHED=
+json_get_vars() { local v; for v in "$@"; do case "$v" in
+ maptype) export "$v=lw4o6";; tunlink) export "$v=wan6";; *) export "$v=";; esac; done; }
+proto_map_setup wan6mape wan6mape >/dev/null || fail lw4o6-setup
+[ "$PUBLISHED" = 1 ] || fail lw4o6-not-published
+[ "$(cat "$T")" = 0 ] || fail switched-hnat-for-lw4o6
+exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   run('CE address state parsing and DAD wait bound', `
@@ -802,7 +898,25 @@ done
 `, command);
 
   const setup = stripSources(read('root/usr/sbin/jp-ipoe-setup')).split('# Entry point')[0]
-    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd');
+    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd')
+    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
+  run('unchanged probe rejects stock SNAT includes for this MAP device only', `
+validate_config() { :; }; cmp() { :; }
+# Reach the next probe only if the stock file guard passed.
+uci() { touch "$TEST_TMP/probed-uci"; return 1; }
+P="$TEST_TMP/map-portsets"; mkdir -p "$P/chains"
+: > "$P/map-other.nft"
+configuration_is_current
+[ -e "$TEST_TMP/probed-uci" ] || fail rejected-foreign
+rm "$TEST_TMP/probed-uci"
+for f in "$P/map-wan6mape.nft" "$P/chains/map-wan6mape.nft"; do
+ : > "$f"
+ configuration_is_current && fail stale-stock
+ [ ! -e "$TEST_TMP/probed-uci" ] || fail "ignored $f"
+ rm "$f"
+done
+exit 0
+`, setup);
   run('event wakeups recheck WAN6, MAP errors and DAD; polling uses only the remaining budget', `
 sleep() { SLEPT=$((SLEPT + $1)); }
 jp_ipoe_wait_event() {
