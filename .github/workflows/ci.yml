@@ -25,6 +25,8 @@ jobs:
         run: sh -n tests/event-wait.sh
       - name: Check native SNAT fixture syntax
         run: python3 -m py_compile tests/snat-collision.py
+      - name: Check native MSS clamp test syntax
+        run: sh -n tests/mss-clamp.sh
 
   snat-kernel:
     name: Linux netns SNAT verification
@@ -43,6 +45,8 @@ jobs:
           sudo python3 tests/snat-collision.py --scenario time-wait
           sudo python3 tests/snat-collision.py --scenario cross-block
           sudo python3 tests/snat-collision.py --scenario rotation
+      - name: Run isolated kernel MSS clamp check
+        run: sudo sh tests/mss-clamp.sh
 
   sdk-check:
     name: OpenWrt 25.12 SDK compile check

@@ -64,6 +64,9 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Recreate the nft table in one nft transaction.
 - Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`.
 
+**MSS clamping**
+- Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.
+
 **UDP via PPPoE / liberal TCP conntrack**
 - Both are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.
 - UDP split writes network/fw4 state, so it is in the full pipeline and compared in `configuration_is_current` (`udp_split_is_current`). Require exactly one WAN-zone PPPoE section; never pick one.

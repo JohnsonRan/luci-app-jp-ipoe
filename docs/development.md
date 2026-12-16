@@ -13,9 +13,9 @@ dependencies are `map`, `kmod-nft-nat`, `conntrack`, `ucode`,
 firmware images; the SDK instructions below are for build checks.
 
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
-checks, executes `tests/snat-collision.py` in isolated Linux network namespaces,
-and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK compile check without
-publishing release packages. Use an SDK matching the target firmware and
+checks, executes `tests/snat-collision.py` and `tests/mss-clamp.sh` in isolated
+Linux network namespaces, and runs an OpenWrt 25.12 (`armsr/armv8`, `apk`) SDK
+compile check without publishing release packages. Use an SDK matching the target firmware and
 configured package feeds. The supported runtime baseline is OpenWrt 25.12+ /
 SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
@@ -395,6 +395,25 @@ readback value. Stop retries cleanup if netifd lost the interface. Keep the
 marker on uncertain peer state or failed reset. A failed switch warns but
 does not block publication. Mainline `mtk_ppe` has no such switch.
 
+### MSS clamping
+
+The tunnel MTU is 1460 (`MAPE_MTU`) while LAN hosts usually use 1500. Without
+MSS clamping, TCP through MAP-E depends on PMTU discovery, and sites whose
+path drops the ICMP errors stall after the handshake. A WAN zone's
+`mtu_fix` covers MAP-E once the interface joins the zone, but users can turn
+it off, and the package does not own that zone option.
+
+Setup therefore always installs its own fw4 include,
+`/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` in `inet fw4`. At priority `mangle`,
+`jp_ipoe_mss_clamp` checks ingress in forward and `jp_ipoe_mss_clamp_out` checks
+egress in postrouting (including rerouted local traffic), as fw4 does for
+`mtu_fix` (`tcp flags syn / fin,syn,rst tcp option maxseg size set rt mtu`)
+for `oifname` and `iifname` `map-<cfg>`. With `mtu_fix` also on, the second
+clamp is a no-op: the kernel only lowers an MSS. The include is written in the
+full pipeline (`apply_firewall_config`), compared by `configuration_is_current`
+(`mss_clamp_is_current`), loaded by bringup's `fw4 reload` and removed by
+`teardown_managed_ipoe`. There is no option to disable it.
+
 ### UDP via PPPoE and TCP conntrack tuning
 
 Both options are off by default and are managed state: Stop (and therefore
@@ -582,6 +601,12 @@ uv run --no-project --offline --python /usr/bin/python3 tests/snat-collision.py 
 The collision fixture accepts `--protocol tcp|udp|icmp|all` and
 `--helper /path/to/old/helper`. The old fixed-port helper fails the within-segment
 and pinned TIME_WAIT controls.
+
+`sh tests/mss-clamp.sh` (root, `ip`, `nft`, Python 3) renders the MSS clamp
+include from `jp-ipoe-setup`, checks that it parses inside `table inet fw4`,
+and forwards SYNs in both directions through a router whose `map-wan6mape`
+uplink has MTU 1460. Each receiver must see 1460 before the include loads and 1420
+after. Pass another `jp-ipoe-setup` path as the first argument to test it.
 
 ## Validation scope
 
