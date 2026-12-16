@@ -1792,7 +1792,7 @@ jp_forward_refresh_snat() { echo REFRESH; }
     .replaceAll('/etc/nftables.d/', tmp + '/nftables.d/')
     .replaceAll('/etc/sysctl.d/', tmp + '/sysctl.d/')
     .replaceAll('/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal', tmp + '/be_liberal');
-  run('UDP via PPPoE: validation, rendered include, owned UCI, change detection and removal', String.raw`
+  run('PPPoE split routing: validation, both selectors, shared state, change detection and removal', String.raw`
 U="$TEST_TMP/uci"; mkdir -p "$U"
 uci() {
  [ "$1" != -q ] || shift
@@ -1810,7 +1810,9 @@ uci() {
 fw4() { echo "fw4 $*" >> "$U.log"; }
 ubus() { echo "ubus $*" >> "$U.log"; }
 validate_interface_roles() { :; }; resolve_ipoe_firewall_zone() { echo wan; }
-WAN_DEVICE=eth0; AUTO=1; WAN6_IFACE=wan6
+DB_jp_ipoe_config_auto=1
+jp_ipoe_config_load
+[ "$OTHER_VIA_PPPOE" = 0 ] && [ "$UDP_VIA_PPPOE" = 0 ] || fail split-defaults
 DB_network_sections='wan wan6'
 DB_network_wan_TYPE=interface; DB_network_wan_proto=pppoe
 DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
@@ -1823,8 +1825,13 @@ done
 UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
 DB_network_wan_proto=dhcp
 validate_config 2> "$U.err" && fail accepted-without-pppoe
-grep -q '^ERROR: UDP via PPPoE needs a PPPoE' "$U.err" || fail missing-pppoe-error
-UDP_VIA_PPPOE=0; validate_config || fail disabled-needs-pppoe; UDP_VIA_PPPOE=1
+grep -q '^ERROR: Split routing needs a PPPoE' "$U.err" || fail missing-pppoe-error
+UDP_VIA_PPPOE=0; validate_config || fail disabled-needs-pppoe
+DB_jp_ipoe_config_other_via_pppoe=1
+jp_ipoe_config_load
+[ "$OTHER_VIA_PPPOE" = 1 ] || fail other-not-loaded
+validate_config 2> "$U.err" && fail other-accepted-without-pppoe
+grep -q '^ERROR: Split routing needs a PPPoE' "$U.err" || fail other-missing-pppoe-error
 DB_network_wan_proto=pppoe
 DB_network_sections='wan wan6 backup'; DB_network_backup_TYPE=interface; DB_network_backup_proto=pppoe
 DB_firewall_wan_network='wan wan6 wan6mape backup'
@@ -1833,8 +1840,35 @@ grep -q 'several WAN PPPoE' "$U.err" || fail missing-ambiguous-error
 apply_udp_split 2>/dev/null && fail applied-ambiguous
 [ ! -e "$UDP_SPLIT_NFT" ] && [ -z "$(ls "$U")" ] || fail wrote-before-refusal
 DB_firewall_wan_network='wan wan6 wan6mape'
-udp_split_is_current && fail current-before-apply
+UDP_PPPOE_EXCLUDE_PORTS=invalid
+validate_config || fail other-validates-disabled-udp-ports
+udp_split_is_current && fail current-before-other
+apply_udp_split || fail apply-other
+udp_split_is_current || fail other-not-current
+[ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail other-route
+[ "$(cat "$U/network.jp_ipoe_udp_rule.mark")" = 0x10000000/0x10000000 ] || fail other-mark
+check_other_rules() {
+ for match in 'meta l4proto != { tcp, udp, icmp }' 'tcp dport 1723' 'udp dport { 500, 4500 }'; do
+  grep -Fq "iifname \"br-lan\" meta nfproto ipv4 ct state new $match ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | 0x10000000" "$UDP_SPLIT_NFT" || fail "missing guarded $match"
+ done
+ [ "$(grep -c 'meta mark set' "$UDP_SPLIT_NFT")" = 1 ] || fail shared-mark
+ [ "$(ls "$U" | wc -l)" -eq 8 ] || fail unexpected-uci
+}
+check_other_rules
+[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 3 ] || fail other-marked-ordinary-udp
+UDP_PPPOE_EXCLUDE_PORTS='53 500 4500'
+udp_split_is_current || fail inactive-exclusions-changed-state
+UDP_VIA_PPPOE=1
+udp_split_is_current && fail enable-udp-unseen
+validate_config && apply_udp_split || fail apply-both
+check_other_rules
+grep -Fq 'udp dport != { 53, 500, 4500 }' "$UDP_SPLIT_NFT" || fail missing-udp-exclusions
+udp_split_is_current || fail both-not-current
+OTHER_VIA_PPPOE=0
+udp_split_is_current && fail disable-other-unseen
+UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
 apply_udp_split || fail apply
+[ "$(grep -c 'ct mark set' "$UDP_SPLIT_NFT")" = 1 ] || fail stale-other-rules
 grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new meta l4proto udp udp dport != { 53, 123, 443 } ip daddr != {' "$UDP_SPLIT_NFT" || fail rule
 grep -Fq 'ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail mark-rule
 [ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail route-iface
@@ -1851,7 +1885,14 @@ grep -Fq 'meta l4proto udp ip daddr' "$UDP_SPLIT_NFT" || fail no-port-rule
 printf x > "$U/network.jp_ipoe_udp_route.interface"
 udp_split_is_current && fail uci-drift-unseen
 apply_udp_split || fail reapply
+OTHER_VIA_PPPOE=1
+udp_split_is_current && fail enable-other-unseen
+apply_udp_split || fail enable-other
 UDP_VIA_PPPOE=0
+udp_split_is_current && fail disable-udp-unseen
+apply_udp_split || fail disable-udp
+check_other_rules
+OTHER_VIA_PPPOE=0
 udp_split_is_current && fail disable-unseen
 : > "$U.log"
 apply_udp_split || fail disable
@@ -2388,6 +2429,7 @@ done
   assert.match(wan6Field[0], /o\.default = 'wan6';/);
   assert.match(wan6Field[0], /o\.nocreate = false;/, 'WAN6 must allow a not-yet-created interface name');
   console.log('PASS WAN6 selector structure: existing interfaces, custom names and wan6 default');
+  assert.match(js, /s\.option\(form\.Flag, 'other_via_pppoe',[^\n]*\n\s*o\.default = o\.disabled;\n\s*o\.rmempty = false;/);
   // The form must refuse what validate_config refuses (LuCI port() takes 0, 080).
   const portListValidator = js.match(/\nfunction validatePortList\([\s\S]*?\n\}/);
   assert(portListValidator, 'port list fields share a backend-matching validator');

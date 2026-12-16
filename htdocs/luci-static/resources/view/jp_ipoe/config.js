@@ -571,7 +571,7 @@ return view.extend({
 		o.optional = true;
 		o.placeholder = '2938 7088 10233';
 
-		o = s.option(form.Flag, 'udp_via_pppoe', _('Route UDP via PPPoE'), _('Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone, while TCP stays on MAP-E. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply.'));
+		o = s.option(form.Flag, 'udp_via_pppoe', _('Route UDP via PPPoE'), _('Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply.'));
 		o.default = o.disabled;
 		o.rmempty = false;
 
@@ -581,6 +581,10 @@ return view.extend({
 		o.rmempty = false;
 		o.validate = validatePortList;
 		o.depends('udp_via_pppoe', '1');
+
+		o = s.option(form.Flag, 'other_via_pppoe', _('Route Other Protocols via PPPoE'), _('Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E.'));
+		o.default = o.disabled;
+		o.rmempty = false;
 
 		o = s.option(form.Flag, 'tcp_be_liberal', _('Liberal TCP Conntrack'), _('Set nf_conntrack_tcp_be_liberal=1 so that fw4 does not drop out-of-window TCP packets as invalid, which is common with flow offloading. Router-wide; applied without restarting MAP-E. Stop, or turning this off, restores the kernel default.'));
 		o.default = o.disabled;

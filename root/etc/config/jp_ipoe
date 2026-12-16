@@ -11,6 +11,7 @@ config jp_ipoe 'config'
 	option tcp_be_liberal '0'
 	option udp_via_pppoe '0'
 	option udp_pppoe_exclude_ports '53 123 443'
+	option other_via_pppoe '0'
 
 # Managed by the Port Forwarding tab; no forwarding enabled by default.
 # config forward
