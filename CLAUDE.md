@@ -96,5 +96,5 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 
 - POSIX `sh` only; use `/lib/functions.sh` `config_*` / `uci`, not hand-rolled parsing.
 - Log through `log` / `log_err` (logger + stderr). The procd instance sets `JP_IPOE_SYSLOG_ONLY=1` so the stderr copy is skipped there (procd would log it again as `daemon.err`); keep both the env and the guard, and keep `procd_set_param stderr 1` for stray child output.
-- Wrap UI strings in `_()` and keep `po/templates/jp_ipoe.pot` and `po/zh_Hans/` in sync.
+- Wrap UI strings in single-quoted `_('...')` and keep `po/templates/jp_ipoe.pot`, `po/zh_Hans/` and `po/ja/` in sync (the regression test checks every msgid, its translations and their `%s`/`%d`/markup). Substitute with the local `fmt()`, which fills placeholders in order, so translations cannot reorder them. Follow the Microsoft zh-CN and ja-JP software style guides.
 - Constants: MAP-E MTU 1460 (`MAPE_MTU`), PPPoE fallback metric 200 (`PPPOE_FALLBACK_METRIC`).

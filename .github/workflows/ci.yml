@@ -133,7 +133,9 @@ jobs:
 
           echo "CONFIG_PACKAGE_luci-app-jp-ipoe=m" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-jp-ipoe-zh-cn=m" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-jp-ipoe-ja=m" >> .config
           make defconfig
           make package/luci-app-jp-ipoe/compile V=s
           test -n "$(find bin -type f -name 'luci-app-jp-ipoe*.apk' -print -quit)"
-          test -n "$(find bin -type f -name 'luci-i18n-jp-ipoe-*.apk' -print -quit)"
+          test -n "$(find bin -type f -name 'luci-i18n-jp-ipoe-zh-cn*.apk' -print -quit)"
+          test -n "$(find bin -type f -name 'luci-i18n-jp-ipoe-ja*.apk' -print -quit)"

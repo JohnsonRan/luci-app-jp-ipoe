@@ -3013,6 +3013,31 @@ PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
     assert(potText.includes(`msgid "${msgid}"`), `pot missing ${msgid}`);
     assert(zhPoText.includes(`msgid "${msgid}"`), `zh_Hans po missing ${msgid}`);
   }
+  // Every UI string is in the template and translated in each language, with
+  // its %s/%d placeholders and markup intact (fmt() substitutes in order).
+  const poEntries = text => new Map([...text.matchAll(/^msgid (".*")\nmsgstr (".*")$/gm)]
+    .map(m => [JSON.parse(m[1]), JSON.parse(m[2])]));
+  // The extractor below only sees single-quoted literals and one-line entries,
+  // so refuse every other form instead of silently skipping it.
+  assert.equal((js.match(/\b_\(/g) || []).length, (js.match(/\b_\(\s*'(?:[^'\\]|\\.)*'\s*\)/g) || []).length,
+    'every _() call takes one single-quoted literal');
+  const poEntriesChecked = (text, file) => {
+    const entries = poEntries(text);
+    assert.equal(entries.size, (text.match(/^msgid /gm) || []).length, `${file} has only one-line, unique entries`);
+    return entries;
+  };
+  const potEntries = poEntriesChecked(potText, 'pot');
+  const uiMsgids = [...new Set([...js.matchAll(/\b_\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g)].map(m => m[1].replace(/\\(.)/g, '$1')))];
+  const markup = text => (text.match(/%[sd]|<[^>]+>/g) || []).join(' ');
+  for (const lang of ['zh_Hans', 'ja']) {
+    const po = poEntriesChecked(read(`po/${lang}/jp_ipoe.po`), lang);
+    for (const id of uiMsgids) {
+      assert(potEntries.has(id), `pot missing ${id}`);
+      assert(po.get(id), `${lang} po missing or empty ${id}`);
+      assert.equal(markup(po.get(id)), markup(id), `${lang} keeps placeholders and markup of ${id}`);
+    }
+    assert.deepEqual([...po.keys()].sort(), [...potEntries.keys()].sort(), `${lang} po matches the template`);
+  }
   const pkgMakefile = read('Makefile');
   assert.doesNotMatch(pkgMakefile, /kmod-mape-snat|mape-snat-ctl/,
     'luci-app-jp-ipoe must keep kmod-mape-snat optional so standalone builds succeed');
