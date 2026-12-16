@@ -43,6 +43,12 @@ Build the app into your firmware image:
 3. Run `make defconfig`, build and flash the image, then open
    **Network → JP IPoE**.
 
+Optional: to use the **Kernel module** SNAT backend, also build `kmod-mape-snat`
+and `mape-snat-ctl` from
+[openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat) into the
+same image. It is newer and less field-tested than the default nftables backend;
+its README lists what has been tested.
+
 The app replaces OpenWrt's MAP protocol handler with a patched copy, and puts
 the original back when it is removed. To build with the SDK instead, see the
 [development guide](docs/development.md#build-packages).
@@ -101,7 +107,7 @@ Parameters covers them.
 
 | Setting | What it does |
 | --- | --- |
-| **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. Keep **nftables** unless you installed the optional kernel module from [openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat). Switching does not restart MAP-E. |
+| **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-mape-snat` and `mape-snat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
 | **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
 | **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection while TCP stays on MAP-E. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
@@ -216,6 +222,7 @@ logread -e jp-ipoe
 | LAN devices get no IPv6 | Check whether your line delegates a prefix, and set **LAN IPv6 Relay** to match. |
 | Games lag in the evening but not during the day | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8`. If only MAP-E jitters, turn on **Route UDP via PPPoE**. |
 | On MediaTek vendor firmware such as GL.iNet, downloads stall after a few dozen KB | Search the log for `MediaTek HNAT`. Its hardware offload handles MAP-E or DS-Lite, not both, and the app leaves it alone while DS-Lite is active. |
+| New connections sometimes fail under heavy use, such as many downloads or peer-to-peer traffic | With the default nftables backend, one of your port ranges may be full. Try the **Kernel module** SNAT backend. |
 | A forwarded service is unreachable | Check the address, that the service is listening and the device's own firewall. Use an assigned external port for IPv4 and the device's current global address for IPv6. Test from outside the LAN. |
 
 If the settings are right but the connection is stuck, use
@@ -225,8 +232,9 @@ If the settings are right but the connection is stuck, use
 
 - Inbound IPv4 works only on your assigned ports, not on ports such as 80 or
   443.
-- Outgoing connections use all your assigned ports, but one range can fill up
-  while another still has room, so heavy use can still drop connections.
+- With the default nftables backend, one port range can fill up while another
+  still has room, so heavy use can still drop new connections. The
+  **Kernel module** backend searches the other ranges, within a search limit.
 - Connections from the same local port can leave from different public ports.
   Some games and peer-to-peer apps expect the same port every time.
 - The app's checks run on the router and cannot prove that a service is
