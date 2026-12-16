@@ -170,7 +170,7 @@ apply_rules() {
 			return 1
 		fi
 		if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
-			echo "ERROR: UDP Endpoint-Independent Mapping requires a newer kmod-mape-snat and mape-snat-ctl (reload the module or reboot after upgrading)." >&2
+			echo "ERROR: UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later (reload the module or reboot after upgrading)." >&2
 			return 1
 		fi
 		# Positional args $1-$4 were already saved to locals and this kmod branch returns.

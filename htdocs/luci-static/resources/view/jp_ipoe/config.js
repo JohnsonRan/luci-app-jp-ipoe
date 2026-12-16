@@ -579,7 +579,7 @@ return view.extend({
 		o.default = 'nft';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'snat_eim', _('UDP Endpoint-Independent Mapping'), _('Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E.'));
+		o = s.option(form.Flag, 'snat_eim', _('UDP Endpoint-Independent Mapping'), _('Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later. Takes effect on Apply without restarting MAP-E.'));
 		o.depends('snat_backend', 'kmod');
 		o.default = o.disabled;
 		o.rmempty = false;

@@ -601,8 +601,8 @@ msgid "Return PPPoE Inbound Replies via PPPoE"
 msgstr "通过 PPPoE 返回 PPPoE 入站连接的响应"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
-msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E."
-msgstr "当 LAN 主机从同一本地端口向多个目标发送 UDP 流量时，复用同一个公网端口（端口受限锥型 NAT）。可在不绕过防火墙的情况下改善 P2P 游戏和语音通话体验，端口池已满时仍允许端口共享。需要较新版本的 kmod-mape-snat 和 mape-snat-ctl。在应用时生效，不会重启 MAP-E。"
+msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later. Takes effect on Apply without restarting MAP-E."
+msgstr "当 LAN 主机从同一本地端口向多个目标发送 UDP 流量时，复用同一个公网端口（端口受限锥型 NAT）。可在不绕过防火墙的情况下改善 P2P 游戏和语音通话体验，端口池已满时仍允许端口共享。需要 0.2.0 或更高版本的 kmod-mape-snat 和 mape-snat-ctl。在应用时生效，不会重启 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:603
 msgid "Route Other Protocols via PPPoE"

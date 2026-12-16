@@ -3083,7 +3083,7 @@ grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-set-fail
 DB_jp_ipoe_config_snat_eim=1
 state nft-table
 CTL_EIM_OK=0 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eim-unsupported
-grep -q '^ERROR: UDP Endpoint-Independent Mapping requires a newer kmod-mape-snat and mape-snat-ctl' "$TEST_TMP/kmod-err" || fail kmod-eim-unsupported-msg
+grep -q '^ERROR: UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later' "$TEST_TMP/kmod-err" || fail kmod-eim-unsupported-msg
 grep -q '^CTL set ' "$TEST_TMP/backend-order" && fail kmod-eim-unsupported-called-set
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail kmod-eim-unsupported-touched-nft
 state nft-table
