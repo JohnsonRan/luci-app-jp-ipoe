@@ -1787,12 +1787,12 @@ jp_forward_refresh_snat() { echo REFRESH; }
 `, setup + command);
 
   // Owned files go to the temp dir; UCI is a file-per-option store that only
-  // allows the two owned network sections to be written.
+  // allows the three owned network sections to be written.
   const tuningSetup = setup
     .replaceAll('/etc/nftables.d/', tmp + '/nftables.d/')
     .replaceAll('/etc/sysctl.d/', tmp + '/sysctl.d/')
     .replaceAll('/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal', tmp + '/be_liberal');
-  run('PPPoE split routing: validation, both selectors, shared state, change detection and removal', String.raw`
+  run('PPPoE split routing: validation, all three selectors, shared state, change detection and removal', String.raw`
 U="$TEST_TMP/uci"; mkdir -p "$U"
 uci() {
  [ "$1" != -q ] || shift
@@ -1802,7 +1802,7 @@ uci() {
   set) k="$(printf '%s' "$2" | cut -d= -f1)"; v="$(printf '%s' "$2" | cut -d= -f2-)"
    case "$k" in network.jp_ipoe_udp_*) ;; *) fail "foreign write $k";; esac
    printf '%s' "$v" > "$U/$k";;
-  delete) case "$2" in network.jp_ipoe_udp_rule|network.jp_ipoe_udp_route) ;; *) fail "foreign delete $2";; esac
+  delete) case "$2" in network.jp_ipoe_udp_local_rule|network.jp_ipoe_udp_rule|network.jp_ipoe_udp_route) ;; *) fail "foreign delete $2";; esac
    rm -f "$U/$2" "$U/$2".*;;
   *) fail "unexpected uci $*";;
  esac
@@ -1812,7 +1812,7 @@ ubus() { echo "ubus $*" >> "$U.log"; }
 validate_interface_roles() { :; }; resolve_ipoe_firewall_zone() { echo wan; }
 DB_jp_ipoe_config_auto=1
 jp_ipoe_config_load
-[ "$OTHER_VIA_PPPOE" = 0 ] && [ "$UDP_VIA_PPPOE" = 0 ] || fail split-defaults
+[ "$REPLY_VIA_PPPOE" = 0 ] && [ "$OTHER_VIA_PPPOE" = 0 ] && [ "$UDP_VIA_PPPOE" = 0 ] || fail split-defaults
 DB_network_sections='wan wan6'
 DB_network_wan_TYPE=interface; DB_network_wan_proto=pppoe
 DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
@@ -1852,6 +1852,7 @@ check_other_rules() {
   grep -Fq "iifname \"br-lan\" meta nfproto ipv4 ct state new $match ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | 0x10000000" "$UDP_SPLIT_NFT" || fail "missing guarded $match"
  done
  [ "$(grep -c 'meta mark set' "$UDP_SPLIT_NFT")" = 1 ] || fail shared-mark
+ [ ! -e "$U/network.jp_ipoe_udp_local_rule" ] || fail unexpected-local-rule
  [ "$(ls "$U" | wc -l)" -eq 8 ] || fail unexpected-uci
 }
 check_other_rules
@@ -1902,6 +1903,89 @@ udp_split_is_current || fail disabled-not-current
 : > "$U.log"
 remove_udp_split || fail idempotent
 [ ! -s "$U.log" ] || fail needless-reload
+# Reply-only mode: loads from UCI, validates the PPPoE device, works without
+# a LAN device, renders ingress/output/local rules, and cleans up completely.
+DB_jp_ipoe_config_other_via_pppoe=0
+DB_jp_ipoe_config_reply_via_pppoe=1
+jp_ipoe_config_load
+[ "$REPLY_VIA_PPPOE" = 1 ] && [ "$OTHER_VIA_PPPOE" = 0 ] || fail reply-not-loaded
+DB_network_wan_proto=dhcp
+validate_config 2> "$U.err" && fail reply-accepted-without-pppoe
+grep -q '^ERROR: Split routing needs a PPPoE' "$U.err" || fail reply-missing-pppoe-error
+DB_network_wan_proto=pppoe
+DB_network_sections='wan_pppoe1 wan6'
+DB_network_wan_pppoe1_TYPE=interface; DB_network_wan_pppoe1_proto=pppoe
+DB_firewall_wan_network='wan_pppoe1 wan6 wan6mape'
+validate_config 2> "$U.err" && fail reply-accepted-long-pppoe
+grep -q '^ERROR: .*15 characters' "$U.err" || fail reply-long-pppoe-error
+printf 'ppp0' > "$U/network.wan_pppoe1.pppname"
+validate_config || fail reply-rejected-short-override
+[ "$(find_pppoe_device wan_pppoe1)" = ppp0 ] || fail reply-override
+for bad in 'ppp*' 'ppp"0' 'ppp 0' lo map-wan6mape 1234567890123456; do
+ printf '%s' "$bad" > "$U/network.wan_pppoe1.pppname"
+ validate_config 2> "$U.err" && fail "reply accepted pppname $bad"
+done
+rm "$U/network.wan_pppoe1.pppname"
+DB_network_sections='wan_pppoe wan6'
+DB_network_wan_pppoe_TYPE=interface; DB_network_wan_pppoe_proto=pppoe
+DB_firewall_wan_network='wan_pppoe wan6 wan6mape'
+validate_config || fail reply-rejected-9char-pppoe
+DB_network_sections='wan wan6'
+DB_firewall_wan_network='wan wan6 wan6mape'
+saved_ngd="$(command -v network_get_device || true)"
+network_get_device() { return 1; }
+udp_split_is_current && fail reply-current-before-apply
+apply_udp_split || fail apply-reply-only
+udp_split_is_current || fail reply-not-current
+grep -Fq 'iifname "pppoe-wan" meta nfproto ipv4 ct state new ct mark set ct mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-ingress-mark
+grep -Fq 'iifname != "lo" iifname != "map-wan6mape" meta nfproto ipv4 ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-restore-rule
+grep -Fxq 'chain jp_ipoe_udp_pppoe_out {' "$UDP_SPLIT_NFT" || fail reply-output-chain
+grep -Fxq '	type route hook output priority mangle; policy accept;' "$UDP_SPLIT_NFT" || fail reply-output-hook
+grep -Fq 'meta nfproto ipv4 ct mark & 0x10000000 == 0x10000000 meta mark set meta mark | 0x10000000' "$UDP_SPLIT_NFT" || fail reply-output-rule
+[ "$(cat "$U/network.jp_ipoe_udp_local_rule.lookup")" = main ] || fail local-rule-lookup
+[ "$(cat "$U/network.jp_ipoe_udp_local_rule.suppress_prefixlength")" = 0 ] || fail local-rule-suppress
+[ "$(cat "$U/network.jp_ipoe_udp_local_rule.priority")" = 4599 ] || fail local-rule-priority
+[ "$(cat "$U/network.jp_ipoe_udp_local_rule.mark")" = 0x10000000/0x10000000 ] || fail local-rule-mark
+printf 'ppp-wan.1' > "$U/network.wan.pppname"
+udp_split_is_current && fail reply-pppname-change-unseen
+apply_udp_split && udp_split_is_current || fail reply-pppname-apply
+grep -Fq 'iifname "ppp-wan.1" meta nfproto ipv4 ct state new' "$UDP_SPLIT_NFT" || fail reply-custom-device
+[ "$(cat "$U/network.jp_ipoe_udp_route.interface")" = wan ] || fail reply-custom-route
+rm "$U/network.wan.pppname"
+apply_udp_split || fail restore-default-device
+MAPE_IFACE=ip4map
+udp_split_is_current && fail reply-mape-rename-unseen
+MAPE_IFACE=wan6mape
+printf 4601 > "$U/network.jp_ipoe_udp_local_rule.priority"
+udp_split_is_current && fail local-rule-drift-unseen
+apply_udp_split || fail reapply-reply-only
+network_get_device() { [ "$2" = lan ] || return 1; export "$1=br-lan"; }
+UDP_VIA_PPPOE=1; OTHER_VIA_PPPOE=1; UDP_PPPOE_EXCLUDE_PORTS='53 123 443'
+apply_udp_split || fail apply-all-three
+grep -Fq 'iifname "pppoe-wan" meta nfproto ipv4 ct state new ct mark set ct mark | 0x10000000' "$UDP_SPLIT_NFT" || fail all-three-reply
+grep -Fq 'iifname "br-lan" meta nfproto ipv4 ct state new meta l4proto udp udp dport != { 53, 123, 443 }' "$UDP_SPLIT_NFT" || fail all-three-udp
+grep -Fq 'tcp dport 1723' "$UDP_SPLIT_NFT" || fail all-three-other
+[ "$(grep -c 'meta mark set' "$UDP_SPLIT_NFT")" = 2 ] || fail all-three-restore-count
+udp_split_is_current || fail all-three-not-current
+REPLY_VIA_PPPOE=0
+udp_split_is_current && fail disable-reply-unseen
+apply_udp_split || fail disable-reply
+grep -q 'jp_ipoe_udp_pppoe_out' "$UDP_SPLIT_NFT" && fail stale-output-chain
+grep -q 'pppoe-wan' "$UDP_SPLIT_NFT" && fail stale-pppoe-ingress
+[ ! -e "$U/network.jp_ipoe_udp_local_rule" ] || fail stale-local-rule
+[ "$(ls "$U" | wc -l)" -eq 8 ] || fail unexpected-uci-after-reply-disable
+udp_split_is_current || fail not-current-after-reply-disable
+printf rule > "$U/network.jp_ipoe_udp_local_rule"
+printf 4599 > "$U/network.jp_ipoe_udp_local_rule.priority"
+udp_split_is_current && fail stale-local-rule-drift-unseen
+apply_udp_split || fail cleanup-stale-local-rule
+[ ! -e "$U/network.jp_ipoe_udp_local_rule" ] || fail stale-local-rule-remained
+UDP_VIA_PPPOE=0; OTHER_VIA_PPPOE=0
+: > "$U.log"
+apply_udp_split || fail disable-after-all-three
+[ ! -e "$UDP_SPLIT_NFT" ] && [ -z "$(ls "$U")" ] || fail reply-state-left
+grep -Fxq 'fw4 reload' "$U.log" && grep -Fxq 'ubus call network reload' "$U.log" || fail reply-missing-reloads
+udp_split_is_current || fail reply-disabled-not-current
 `, tuningSetup);
 
   run('liberal TCP conntrack: persisted and live, restored only when owned, applied on unchanged Apply', String.raw`
@@ -1978,6 +2062,9 @@ remove_managed_includes 2>/dev/null || fail retry
 : > "$L"
 remove_managed_includes || fail idempotent
 [ ! -s "$L" ] || fail needless-reload
+: > "$L"; LIVE_CHAIN=jp_ipoe_udp_pppoe_out
+remove_managed_includes 2>/dev/null || fail live-output-chain-removal
+grep -Fxq 'fw4 reload' "$L" || fail missing-output-chain-reload
 setup_firewall() { :; }; setup_pppoe_fallback_metrics() { :; }; apply_udp_split() { :; }
 apply_firewall_config 2>/dev/null || fail pipeline
 mss_clamp_is_current || fail pipeline-skipped-clamp
@@ -2430,6 +2517,7 @@ done
   assert.match(wan6Field[0], /o\.nocreate = false;/, 'WAN6 must allow a not-yet-created interface name');
   console.log('PASS WAN6 selector structure: existing interfaces, custom names and wan6 default');
   assert.match(js, /s\.option\(form\.Flag, 'other_via_pppoe',[^\n]*\n\s*o\.default = o\.disabled;\n\s*o\.rmempty = false;/);
+  assert.match(js, /s\.option\(form\.Flag, 'reply_via_pppoe',[^\n]*\n\s*o\.default = o\.disabled;\n\s*o\.rmempty = false;/);
   // The form must refuse what validate_config refuses (LuCI port() takes 0, 080).
   const portListValidator = js.match(/\nfunction validatePortList\([\s\S]*?\n\}/);
   assert(portListValidator, 'port list fields share a backend-matching validator');

@@ -33,6 +33,7 @@ jp_ipoe_config_load() {
 	config_get_bool UDP_VIA_PPPOE config udp_via_pppoe "0"
 	config_get UDP_PPPOE_EXCLUDE_PORTS config udp_pppoe_exclude_ports "53 123 443"
 	config_get_bool OTHER_VIA_PPPOE config other_via_pppoe "0"
+	config_get_bool REPLY_VIA_PPPOE config reply_via_pppoe "0"
 }
 
 # Vendor mtkhnat has one mode for all PPEs. Mainline mtk_ppe has no switch.

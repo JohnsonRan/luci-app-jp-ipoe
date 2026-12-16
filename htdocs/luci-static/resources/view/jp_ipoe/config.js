@@ -604,6 +604,10 @@ return view.extend({
 		o.default = o.disabled;
 		o.rmempty = false;
 
+		o = s.option(form.Flag, 'reply_via_pppoe', _('Return PPPoE Inbound Replies via PPPoE'), _('Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E.'));
+		o.default = o.disabled;
+		o.rmempty = false;
+
 		o = s.option(form.Flag, 'tcp_be_liberal', _('Liberal TCP Conntrack'), _('Set nf_conntrack_tcp_be_liberal=1 so that fw4 does not drop out-of-window TCP packets as invalid, which is common with flow offloading. Router-wide; applied without restarting MAP-E. Stop, or turning this off, restores the kernel default.'));
 		o.default = o.disabled;
 		o.rmempty = false;

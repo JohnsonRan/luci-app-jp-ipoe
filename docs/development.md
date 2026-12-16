@@ -425,31 +425,43 @@ full pipeline (`apply_firewall_config`), compared by `configuration_is_current`
 
 ### PPPoE split routing and TCP conntrack tuning
 
-All three options are off by default and are managed state: Stop (and therefore
+All four options are off by default and are managed state: Stop (and therefore
 uninstall and a failed start's rollback) removes them.
 
-Both `udp_via_pppoe` and `other_via_pppoe` use the full pipeline
+`udp_via_pppoe`, `other_via_pppoe` and `reply_via_pppoe` use the full pipeline
 (`apply_firewall_config`). They share the original UDP split state until
-both are off. `configuration_is_current` compares the rendered include and
-network UCI through `udp_split_is_current`, so toggling either switch or
+all three are off. `configuration_is_current` compares the rendered include and
+network UCI through `udp_split_is_current`, so toggling any switch or
 changing active UDP exclusions restarts MAP-E.
 
 - `udp_via_pppoe` selects UDP except for `udp_pppoe_exclude_ports`.
 - `other_via_pppoe` selects protocols other than TCP, UDP and ICMP. It also
   selects TCP 1723 and UDP 500/4500 independently of the UDP exclusions to
   keep PPTP and IPsec control and data traffic on the same uplink.
+- `reply_via_pppoe` marks new IPv4 flows arriving on the PPPoE device (`pppname`
+  or `pppoe-<section>`, validated for safe characters and a 15-byte limit), restores
+  the packet mark on non-`lo`/non-`map-<cfg>` ingress (covering multi-LAN/VLAN
+  replies and strict `rp_filter=1`) and in `jp_ipoe_udp_pppoe_out` (`output`
+  `route` hook) for router-originated replies. It never opens firewall ports.
 
 Owned state:
 
 - `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`: chain `jp_ipoe_udp_pppoe` in
-  `inet fw4`, prerouting at `mangle - 1`. Selected new IPv4 flows from the `lan`
-  L3 device to non-private unicast destinations get ct mark bit `0x10000000`,
-  copied to the packet mark on LAN ingress. The bit is
-  outside fw4/Tailscale's `0x00ff0000`. Only `iifname` of LAN matches, so WAN
-  ingress (including DNAT forwards) and router-originated traffic are untouched.
-- `network.jp_ipoe_udp_rule` (`fwmark 0x10000000/0x10000000 lookup 4600`,
-  priority 4600) and `network.jp_ipoe_udp_route` (default route on the PPPoE
-  interface in table 4600). netifd owns the route, so it follows PPPoE
+  `inet fw4`, prerouting at `mangle - 1` (plus `jp_ipoe_udp_pppoe_out` at `type
+  route hook output priority mangle` when `reply_via_pppoe` is enabled).
+  Selected new IPv4 flows from the `lan` L3 device to non-private unicast
+  destinations (and new flows arriving on the PPPoE device under
+  `reply_via_pppoe`) get ct mark bit `0x10000000`, copied to the packet mark.
+  The bit is outside fw4/Tailscale's `0x00ff0000`.
+- `network.jp_ipoe_udp_local_rule` (`fwmark 0x10000000/0x10000000 lookup main`,
+  `suppress_prefixlength 0`, priority 4599, installed only when
+  `reply_via_pppoe` is enabled so existing `udp_via_pppoe`/`other_via_pppoe`
+  users see no behavior change), `network.jp_ipoe_udp_rule` (`fwmark
+  0x10000000/0x10000000 lookup 4600`, priority 4600) and
+  `network.jp_ipoe_udp_route` (default route on the PPPoE interface in table
+  4600). Priority 4599 keeps specific routes in `main` (LAN/VLAN delivery, NAT
+  reflection and router-to-LAN ICMP errors) while suppressing `/0` so external
+  replies fall through to table 4600. netifd owns the route, so it follows PPPoE
   reconnects. When PPPoE is down the table is empty and lookup falls through to
   `main` (MAP-E).
 
@@ -457,6 +469,10 @@ The PPPoE interface must be the only PPPoE section in the selected WAN zone
 (`find_udp_split_pppoe`); `validate_config` refuses none or several before any
 write. Masquerade comes from the WAN zone. Bringup's `ifup` reloads netifd
 and its `fw4 reload` loads the include; removal reloads only what changed.
+OpenWrt's default `rp_filter=0` works directly; if strict `rp_filter=1` is
+enabled on the router, `net.ipv4.conf.all.src_valid_mark=1` (or per-interface
+`src_valid_mark=1` on the PPPoE device) is required so Linux
+`fib_validate_source` honors mark `0x10000000` (same as WireGuard/mwan3).
 
 `tcp_be_liberal` is runtime-only: `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`
 plus a live write to `/proc`. It is applied on both the full and unchanged
@@ -624,6 +640,14 @@ include from `jp-ipoe-setup`, checks that it parses inside `table inet fw4`,
 and forwards SYNs in both directions through a router whose `map-wan6mape`
 uplink has MTU 1460. Each receiver must see 1460 before the include loads and 1420
 after. Pass another `jp-ipoe-setup` path as the first argument to test it.
+
+`sh tests/pppoe-return.sh` (root, `ip`, `nft`, Python 3) renders the PPPoE
+return include from `jp-ipoe-setup` inside `table inet fw4`, configures
+policy rules at priorities 4599 and 4600 and an `fw4`-style filtering
+baseline, and verifies baseline MAP-E leakage under OpenWrt's default
+`rp_filter=0` followed by DNAT replies, router-local `OUTPUT` replies,
+outbound MAP-E default preservation, priority-4599 LAN delivery, closed-port
+firewall enforcement, and strict `rp_filter=1` with `src_valid_mark=1`.
 
 `python3 tests/snat-backend-switch.py --ctl /path/to/mape-snat-ctl` needs a
 kernel with `mape_snat.ko` loaded (and `CONFIG_NFT_NUMGEN`), so it prints SKIP

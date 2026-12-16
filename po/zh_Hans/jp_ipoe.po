@@ -343,6 +343,10 @@ msgstr "停止 MAP-E 或卸载此软件包后，IPv6 规则仍会保留。请在
 msgid "JP IPoE"
 msgstr "JP IPoE"
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
+msgstr "让到达 WAN PPPoE 接口的连接（如 UPnP、PPPoE 端口转发或路由器上的 WireGuard）的响应经由 PPPoE 返回，而不是通过 MAP-E。不会开放端口或绕过防火墙。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 MAP-E。"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:416
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:565
 msgid "Kernel module"
@@ -591,6 +595,10 @@ msgstr "即使设置没有变化，也重新执行完整的配置流程。"
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:569
 msgid "Reserved IPv4 Ports"
 msgstr "保留的 IPv4 端口"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+msgid "Return PPPoE Inbound Replies via PPPoE"
+msgstr "通过 PPPoE 返回 PPPoE 入站连接的响应"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
 msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Requires a newer kmod-mape-snat and mape-snat-ctl. Takes effect on Apply without restarting MAP-E."

@@ -336,6 +336,10 @@ msgstr ""
 msgid "JP IPoE"
 msgstr ""
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:416
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:565
 msgid "Kernel module"
@@ -583,6 +587,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:569
 msgid "Reserved IPv4 Ports"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:607
+msgid "Return PPPoE Inbound Replies via PPPoE"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:582
