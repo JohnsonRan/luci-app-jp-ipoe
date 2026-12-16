@@ -80,6 +80,52 @@ build_ranges() {
 	}
 }
 
+# State of an inet table: 0 present, 1 absent, 2 unknown (nft failed).
+nft_table_state() {
+	local tables
+	tables="$(nft list tables inet 2>/dev/null)" || return 2
+	printf '%s\n' "$tables" | grep -Fxq "table inet $1"
+}
+
+# State of the kernel policy for an ifname: 0 present, 1 absent, 2 unknown.
+# Without mape-snat-ctl nothing here could have installed one; an unloaded
+# module (exit 2) holds none. Only a successful dump proves absence.
+kmod_policy_state() {
+	local policies rc
+	command -v mape-snat-ctl >/dev/null 2>&1 || return 1
+	policies="$(mape-snat-ctl --json get 2>/dev/null)"
+	rc=$?
+	[ "$rc" -eq 2 ] && return 1
+	[ "$rc" -eq 0 ] || return 2
+	printf '%s\n' "$policies" | grep -Fq "\"ifname\":\"$1\"" && return 0
+	printf '%s\n' "$policies" | grep -Fq "\"ifname\": \"$1\"" && return 0
+	return 1
+}
+
+# Removal succeeds only when the object is gone afterwards; a failed delete
+# of an object that still exists (or cannot be checked) is a failure.
+remove_nft_table() {
+	nft_table_state "$1"
+	case $? in
+		1) return 0 ;;
+		2) return 1 ;;
+	esac
+	nft delete table inet "$1" 2>/dev/null && return 0
+	nft_table_state "$1"
+	[ $? -eq 1 ]
+}
+
+remove_kmod_policy() {
+	kmod_policy_state "$1"
+	case $? in
+		1) return 0 ;;
+		2) return 1 ;;
+	esac
+	mape-snat-ctl del --ifname "$1" >/dev/null 2>&1 && return 0
+	kmod_policy_state "$1"
+	[ $? -eq 1 ]
+}
+
 apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
 	local nft_table range port index proto
@@ -113,8 +159,12 @@ apply_rules() {
 			mape-snat-ctl set --ifname "$link" --ip "$snat_ip" --ports "$portsets" >/dev/null || return 1
 		fi
 		# mape_snat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
-		# priority-0 nft table only after the kernel policy is active.
-		nft delete table inet "$nft_table" 2>/dev/null || true
+		# priority-0 nft table only after the kernel policy is active. While
+		# that table exists it still translates every new connection first.
+		remove_nft_table "$nft_table" || {
+			echo "ERROR: Kernel SNAT policy is installed, but nft table $nft_table could not be removed; new connections still use nft SNAT." >&2
+			return 1
+		}
 		return 0
 	fi
 
@@ -148,9 +198,12 @@ apply_rules() {
 		printf 'add rule inet %s srcnat ip protocol icmp icmp type != echo-request oifname "%s" snat ip to %s\n' "$nft_table" "$link" "$snat_ip"
 	} | nft -f - || return 1
 
-	if command -v mape-snat-ctl >/dev/null 2>&1; then
-		mape-snat-ctl del --ifname "$link" >/dev/null 2>&1 || true
-	fi
+	# The new table already takes new connections; a policy left behind would
+	# take over again if the table is later removed without a teardown.
+	remove_kmod_policy "$link" || {
+		echo "ERROR: nft SNAT is active, but the kernel SNAT policy for $link could not be removed." >&2
+		return 1
+	}
 	return 0
 }
 
@@ -159,13 +212,8 @@ teardown_rules() {
 	local nft_table rc=0
 
 	nft_table="$(table_name "$cfg")"
-	if nft list table inet "$nft_table" >/dev/null 2>&1; then
-		nft delete table inet "$nft_table" 2>/dev/null || rc=1
-	fi
-	if command -v mape-snat-ctl >/dev/null 2>&1 &&
-		mape-snat-ctl get --ifname "map-$cfg" >/dev/null 2>&1; then
-		mape-snat-ctl del --ifname "map-$cfg" >/dev/null 2>&1 || rc=1
-	fi
+	remove_nft_table "$nft_table" || rc=1
+	remove_kmod_policy "map-$cfg" || rc=1
 	return "$rc"
 }
 

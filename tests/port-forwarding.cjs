@@ -2862,17 +2862,29 @@ done
   assert.doesNotMatch(read('root/etc/init.d/jp_ipoe'), /procd_add_reload_trigger|reload_service/);
   console.log('PASS no dead BR action and no config reload trigger');
 
-  run('SNAT kmod backend: installs ifname policy before nft delete, switches back gap-free, and fails closed', `
+  run('SNAT kmod backend: installs ifname policy before nft delete, switches back gap-free, reports failed cleanup and fails closed', `
 mkdir -p "$TEST_TMP/ctl-bin"
 CTL_DIR="$(cd "$TEST_TMP/ctl-bin" && pwd)"
+# Stateful mocks: delete really removes the object, so a failed delete can
+# be told apart from an absent one. *_RACE deletes but still reports failure.
 cat > "$TEST_TMP/ctl-bin/mape-snat-ctl" <<'CTL'
 #!/bin/sh
 echo "CTL $*" >> "$TEST_TMP/backend-order"
+[ "$1" = --json ] && shift
 case "$1" in
   stats) [ "\${CTL_STATS_FAIL:-0}" = 0 ] ;;
-  set) [ "\${CTL_SET_FAIL:-0}" = 0 ] ;;
-  get) [ "\${CTL_PRESENT:-1}" = 1 ] ;;
-  del) [ "\${CTL_DEL_FAIL:-0}" = 0 ] ;;
+  set) [ "\${CTL_SET_FAIL:-0}" = 0 ] && : > "$TEST_TMP/ctl-policy" ;;
+  get)
+    [ "\${CTL_UNLOADED:-0}" = 0 ] || exit 2
+    [ "\${CTL_GET_FAIL:-0}" = 0 ] || exit 1
+    if [ ! -f "$TEST_TMP/ctl-policy" ]; then echo '[]'
+    elif [ "\${CTL_JSON_SPACE:-0}" = 1 ]; then echo '[{"ifname": "map-wan6mape", "port_count": 4}]'
+    else echo '[{"ifname":"map-wan6mape","port_count":4}]'; fi ;;
+  del)
+    [ -f "$TEST_TMP/ctl-policy" ] || exit 1
+    [ "\${CTL_DEL_FAIL:-0}" = 0 ] || exit 1
+    rm -f "$TEST_TMP/ctl-policy"
+    [ "\${CTL_DEL_RACE:-0}" = 0 ] ;;
   *) exit 1 ;;
 esac
 CTL
@@ -2880,39 +2892,82 @@ chmod +x "$TEST_TMP/ctl-bin/mape-snat-ctl"
 nft() {
   echo "NFT $*" >> "$TEST_TMP/backend-order"
   case "$1" in
-    -f) [ "\${NFT_FAIL:-0}" = 0 ] && cat >/dev/null || { cat >/dev/null; return 1; } ;;
-    list) [ "\${NFT_PRESENT:-1}" = 1 ] ;;
-    delete) [ "\${NFT_PRESENT:-1}" = 1 ] ;;
+    -f) cat >/dev/null; [ "\${NFT_FAIL:-0}" = 0 ] || return 1; : > "$TEST_TMP/nft-table" ;;
+    list)
+      [ "\${NFT_LIST_FAIL:-0}" = 0 ] || return 1
+      [ -f "$TEST_TMP/nft-table" ] && echo 'table inet jpipoe_wan6mape'
+      return 0 ;;
+    delete)
+      [ -f "$TEST_TMP/nft-table" ] || return 1
+      [ "\${NFT_DEL_FAIL:-0}" = 0 ] || return 1
+      rm -f "$TEST_TMP/nft-table"
+      [ "\${NFT_DEL_RACE:-0}" = 0 ] ;;
     *) return 1 ;;
   esac
 }
+state() { : > "$TEST_TMP/backend-order"; rm -f "$TEST_TMP/nft-table" "$TEST_TMP/ctl-policy"; for o in "$@"; do : > "$TEST_TMP/$o"; done; }
 DB_jp_ipoe_config_snat_backend=kmod
-: > "$TEST_TMP/backend-order"
+state nft-table
 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003 2000-2001' || fail kmod-apply
 [ "$(sed -n '1p' "$TEST_TMP/backend-order")" = "CTL stats" ] || fail stats-preflight
 grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 2000-2001 --reserve 1000 1001' "$TEST_TMP/backend-order" || fail kmod-set-args
 [ "$(grep -n 'CTL set ' "$TEST_TMP/backend-order" | cut -d: -f1)" -lt "$(grep -n 'NFT delete table inet jpipoe_wan6mape' "$TEST_TMP/backend-order" | cut -d: -f1)" ] || fail kmod-switch-order
+[ ! -f "$TEST_TMP/nft-table" ] && [ -f "$TEST_TMP/ctl-policy" ] || fail kmod-final-state
+
+# nft -> kmod: the priority-0 table keeps taking new connections while it
+# exists, so a failed or unverifiable removal must fail the Apply.
+state nft-table
+NFT_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-nft-delete-fail
+grep -q '^ERROR: Kernel SNAT policy is installed, but nft table jpipoe_wan6mape could not be removed' "$TEST_TMP/kmod-err" || fail kmod-nft-delete-fail-err
+state nft-table
+NFT_LIST_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail kmod-nft-state-unknown
+grep -q '^NFT delete' "$TEST_TMP/backend-order" && fail kmod-deleted-unverified-table
+state nft-table
+NFT_DEL_RACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-nft-already-gone
+state
+PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-no-table
+grep -q '^NFT delete' "$TEST_TMP/backend-order" && fail kmod-spurious-nft-delete
 
 # Missing/unloaded module must fail before touching nft.
-: > "$TEST_TMP/backend-order"
+state nft-table
 CTL_STATS_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-unloaded
 grep -q '^ERROR: Kernel SNAT backend' "$TEST_TMP/kmod-err" || fail kmod-unloaded-err
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-unloaded
-: > "$TEST_TMP/backend-order"
-CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' && fail kmod-set-fail
+state nft-table
+CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail kmod-set-fail
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-set-fail
 
 # Switching kmod -> nft applies nft -f BEFORE deleting the kmod policy.
 DB_jp_ipoe_config_snat_backend=nft
-: > "$TEST_TMP/backend-order"
+state ctl-policy
 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-nft
 [ "$(grep -n 'NFT -f -' "$TEST_TMP/backend-order" | cut -d: -f1)" -lt "$(grep -n 'CTL del --ifname map-wan6mape' "$TEST_TMP/backend-order" | cut -d: -f1)" ] || fail switchback-order
+[ -f "$TEST_TMP/nft-table" ] && [ ! -f "$TEST_TMP/ctl-policy" ] || fail switchback-final-state
+state ctl-policy
+CTL_JSON_SPACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-python-json
+[ ! -f "$TEST_TMP/ctl-policy" ] || fail switchback-python-json-left-policy
+state ctl-policy
+CTL_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/nft-err" && fail switchback-del-fail
+grep -q '^ERROR: nft SNAT is active, but the kernel SNAT policy for map-wan6mape could not be removed' "$TEST_TMP/nft-err" || fail switchback-del-fail-err
+state ctl-policy
+CTL_GET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>/dev/null && fail switchback-policy-unknown
+state ctl-policy
+CTL_DEL_RACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-policy-already-gone
+state
+PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-no-policy
+grep -q '^CTL del' "$TEST_TMP/backend-order" && fail switchback-spurious-del
+state
+CTL_UNLOADED=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-module-unloaded
+grep -q '^CTL del' "$TEST_TMP/backend-order" && fail switchback-unloaded-del
 
 # Teardown cleans whichever backend(s) are active and succeeds for kmod-only.
-: > "$TEST_TMP/backend-order"
-NFT_PRESENT=0 CTL_PRESENT=1 PATH="$CTL_DIR:$PATH" teardown_rules wan6mape || fail kmod-only-teardown
+state ctl-policy
+PATH="$CTL_DIR:$PATH" teardown_rules wan6mape || fail kmod-only-teardown
 grep -Fxq 'CTL del --ifname map-wan6mape' "$TEST_TMP/backend-order" || fail kmod-teardown-missing-del
-! grep -q '^NFT delete' "$TEST_TMP/backend-order" || fail spurious-nft-delete
+grep -q '^NFT delete' "$TEST_TMP/backend-order" && fail spurious-nft-delete
+state ctl-policy nft-table
+CTL_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" teardown_rules wan6mape && fail teardown-del-fail
+[ ! -f "$TEST_TMP/nft-table" ] || fail teardown-skipped-nft-after-del-fail
 exit 0
 `, nft);
 

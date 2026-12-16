@@ -62,7 +62,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment. Weight the rotation by port count (`mod RANGETOTAL`, one interleaved slot per port); an even per-pool rotation overloads the one-port fragments that reservations leave behind.
 - Do not force single-port preservation.
 - Recreate the nft table in one nft transaction.
-- Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`.
+- Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. Removing the old backend succeeds only when it is confirmed gone (`nft list tables`, a `mape-snat-ctl --json get` dump, or an unloaded module); a leftover priority-0 table still maps every new connection, so never swallow that failure. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`.
 
 **MSS clamping**
 - Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.
