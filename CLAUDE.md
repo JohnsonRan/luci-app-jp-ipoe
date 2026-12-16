@@ -7,7 +7,7 @@ Engineering constraints for coding agents. User-facing docs live in [README.md](
 OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6plus). No binary: shell scripts, a patched netifd `map.sh`, a LuCI view and UCI config. `root/` is copied verbatim to the device; `htdocs/` is LuCI JS. Runtime baseline: OpenWrt 25.12+ / SNAPSHOT (`apk`, Linux 6.12+, fw4/nftables, BusyBox ash). Firmware builds must include ucode and its uloop, ubus and rtnl modules; event waits do not support missing dependencies.
 
 - Tests: `node tests/port-forwarding.cjs` (mocked OpenWrt, needs POSIX sh/awk). Real correctness still needs an OpenWrt device on a live NTT line.
-- Build only inside the OpenWrt SDK (`luci.mk`). Keep the `luci.mk` include after the custom postinst/prerm hooks, do not call `BuildPackage` again, and keep the literal `# call BuildPackage - OpenWrt buildroot signature` comment (scan.mk needs it). CI: `.github/workflows/ci.yml` (regressions, Linux netns SNAT, 25.12 apk SDK compile check). Bump `PKG_VERSION`/`PKG_RELEASE` for releases.
+- Build only inside the OpenWrt SDK (`luci.mk`). Keep the `luci.mk` include after the custom postinst/prerm hooks, do not call `BuildPackage` again, and keep the literal `# call BuildPackage - OpenWrt buildroot signature` comment (scan.mk needs it). CI: `.github/workflows/ci.yml` (regressions, Linux netns SNAT, KVM kmod backend switch via `openwrt-mape-snat`, 25.12 apk SDK compile check). Bump `PKG_VERSION`/`PKG_RELEASE` for releases.
 
 ## Layout
 

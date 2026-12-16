@@ -143,3 +143,11 @@ jobs:
           test -n "$(find bin -type f -name 'luci-app-jp-ipoe*.apk' -print -quit)"
           test -n "$(find bin -type f -name 'luci-i18n-jp-ipoe-zh-cn*.apk' -print -quit)"
           test -n "$(find bin -type f -name 'luci-i18n-jp-ipoe-ja*.apk' -print -quit)"
+
+  snat-vm:
+    name: KVM kmod SNAT
+    needs: regression
+    uses: JohnsonRan/openwrt-mape-snat/.github/workflows/vm-test.yml@main
+    with:
+      jp_ipoe_repository: ${{ github.repository }}
+      jp_ipoe_ref: ${{ github.sha }}
