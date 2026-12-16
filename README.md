@@ -47,13 +47,14 @@ changes WAN6, LAN IPv6 settings, firewall membership and PPPoE route priority,
 and adds a TCP MSS clamp for the tunnel; it can interrupt IPv4 and IPv6
 connectivity.
 
-1. Open **Network → JP IPoE → Configuration**. Select the correct **WAN Physical
-   Device** and **IPv6 WAN Interface Name**. Choose an existing DHCPv6 interface
-   or enter a new name (default: `wan6`). A missing interface is created on
-   Apply; an existing interface using another protocol will not be overwritten.
-2. For OCN Virtual Connect or v6plus, enable **Auto Parameters**. It is off by
-   default. Keep **Use Legacy MAP** enabled.
-3. Set **Enable DHCPv6/NDP Relay** to match your line:
+1. Open **Network → JP IPoE → Configuration**. Under **Basic Settings**, select
+   the correct **WAN Device** and **WAN6 Interface**. Choose an existing DHCPv6
+   interface or enter a new name (default: `wan6`). A missing interface is
+   created on Apply; an existing interface using another protocol will not be
+   overwritten.
+2. Under **MAP-E Parameters**, enable **Auto Parameters** for OCN Virtual
+   Connect or v6plus. It is off by default. Keep **Use Legacy MAP** enabled.
+3. Set **LAN IPv6 Relay** to match your line:
    - **Enabled** for a `/64` without prefix delegation (PD).
    - **Disabled** when your ISP delegates a prefix and you want normal LAN IPv6
      server mode. A delegated `/56` or `/60` can be normal.
@@ -61,14 +62,16 @@ connectivity.
    It is off by default.
 5. If WAN6 already has a global IPv6 address, **Preview Parameters** lets you
    check the detected values without applying network changes.
-6. Click **Apply IPoE Configuration**.
+6. Click **Save & Apply**. A progress dialog shows the elapsed time and the
+   current setup step until the result is known.
 
 A successfully configured WAN6 interface is kept after a later MAP-E failure
 or Stop, so it can be reused on the next Apply.
 
-On the **Status** tab, check that WAN6 has global IPv6, the MAP-E tunnel is
-`up`, and an IPv4 address and assigned port ranges are shown. Then test Internet
-access from a LAN device. An `up` interface alone does not prove connectivity.
+On the **Status** tab, check that WAN6 has global IPv6, **MAP-E Tunnel** shows
+**Connected**, and a public IPv4 address and assigned port ranges are shown.
+Then test Internet access from a LAN device. A connected interface alone does
+not prove connectivity.
 
 ### Manual settings
 
@@ -79,11 +82,13 @@ That calculator reports some newer OCN prefixes as unsupported
 (`未対応のプレフィックス`); **Auto Parameters** covers them.
 The preset numeric values are OCN-oriented, not universal defaults.
 
-In manual mode the **BR Address**, **IPv4 Prefix (ipaddr)** and **IPv6 Prefix**
+In manual mode the **BR Address**, **IPv4 Prefix** and **IPv6 Prefix**
 are required; the form and Apply refuse to run without them, because the
 numeric defaults alone produce a rule that only fails inside netifd.
 
-Leave **MAP-E Interface Name** as `wan6mape` unless you need another name.
+Leave **MAP-E Interface** as `wan6mape` unless you need another name (at most
+11 letters, digits or underscores, because the kernel device is `map-<name>`).
+The settings below are under **Advanced Settings**.
 **Reserved IPv4 Ports** excludes space-separated ports from outbound NAT; it
 does not open them for inbound access. Port Forwarding manages its own
 reservations, so you do not need to copy its ports into this field.
@@ -118,10 +123,10 @@ without restarting MAP-E. Stop, or turning it off, restores the kernel default.
 
 | Control | When to use it |
 | --- | --- |
-| **Apply IPoE Configuration** | Save and apply settings. If settings and the locally checked running state already match, no restart is needed. Otherwise, setup runs again in the background (it can take a few minutes while waiting for WAN6); the page shows the result, including why the MAP-E interface failed to come up, when it finishes. |
-| **Force Reconnect / Repair** | Rebuild a connection that appears configured but does not work. **This interrupts traffic.** Runs in the background like Apply. |
-| **Stop IPoE Interfaces** | Stop the managed IPoE setup. This is not a restoration of your previous network configuration. |
-| **Status** | Inspect addresses, tunnel state, assigned ports and PPPoE fallback priority. |
+| **Save & Apply** | Save and apply settings. If settings and the locally checked running state already match, no restart is needed. Otherwise, setup runs again in the background (it can take a few minutes while waiting for WAN6); a progress dialog shows the current step, then the result, including why the MAP-E interface failed to come up. Leaving the page does not stop the setup. |
+| **Force Reconnect** | Save the settings and rebuild a connection that appears configured but does not work. Asks for confirmation. **This interrupts traffic.** Runs in the background like Apply. |
+| **Stop IPoE** | Stop the managed IPoE setup after confirmation. WAN6 and IPv6 forwarding rules are kept. This is not a restoration of your previous network configuration. |
+| **Status** | Inspect the tunnel state, public IPv4 address, assigned ports, WAN6 address, SNAT backend and PPPoE fallback priority. |
 
 With **Enable at Boot** on, the plugin starts MAP-E explicitly after WAN6
 is ready and restores it after a separate network service restart. With
@@ -160,7 +165,7 @@ address or follow address changes**. Prefer stable addresses, such as a DHCP
 reservation for IPv4, and verify the destination before adding a rule.
 
 **Secure the service before exposing it to the Internet.** Test from outside
-your LAN. Local checks and a published/installed status do not prove that the
+your LAN. Local checks and an **Active** status do not prove that the
 service is reachable or audit every custom firewall rule.
 
 ### IPv4
@@ -220,11 +225,11 @@ logread -e jp-ipoe
 | MAP-E is up but IPv4 fails, or RX stays zero | Check Legacy MAP, BR address, assigned ports and WAN firewall membership. Incorrect or incomplete MAP-E parameters are common causes. |
 | On MediaTek vendor firmware, LAN IPv4 downloads stall after a few dozen KB | Check `logread` for `MediaTek HNAT`. The global switch cannot offload MAP-E and DS-Lite together. Setup skips it if DS-Lite is active; the last MAP-E teardown resets a package-managed switch to DS-Lite mode. |
 | LAN IPv6 does not work | Check whether your line has PD and whether relay/server mode matches it. Test IPv6 separately from IPv4. |
-| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check `nft list table inet fw4` for both `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`; if not, use **Force Reconnect / Repair**. |
+| Some HTTPS sites hang after connecting over MAP-E, while others work | Setup clamps TCP MSS on the tunnel. Check `nft list table inet fw4` for both `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`; if not, use **Force Reconnect**. |
 | Games lag or lose packets in the evening while daytime is fine | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8` (MAP-E). If only MAP-E jitters, enable **Route UDP via PPPoE**. |
 | Inbound service is unreachable | Check the target address, listening service and host firewall. For IPv4, use an assigned external port; for IPv6, use the device's current global address. Test from outside the LAN. |
 
-Use **Force Reconnect / Repair** if the settings are correct but the connection
+Use **Force Reconnect** if the settings are correct but the connection
 is stuck. It interrupts traffic; it is not an Internet connectivity test.
 
 ## Known limitations
