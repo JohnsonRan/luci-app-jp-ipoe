@@ -344,8 +344,8 @@ msgid "JP IPoE"
 msgstr "JP IPoE"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
-msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
-msgstr "让到达 WAN PPPoE 接口的连接（如 UPnP、PPPoE 端口转发或路由器上的 WireGuard）的响应经由 PPPoE 返回，而不是通过 MAP-E。不会开放端口或绕过防火墙。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 MAP-E。"
+msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
+msgstr "让到达 WAN PPPoE 接口的连接（如 UPnP、PPPoE 端口转发或路由器上的 WireGuard）的响应经由 PPPoE 返回，而不是通过 MAP-E。不会开放端口或绕过防火墙。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 WAN6 和 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:419
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:581
@@ -625,12 +625,12 @@ msgid "Save the settings and run the setup. Nothing restarts when the running st
 msgstr "保存设置并执行配置流程。如果当前运行状态已与设置一致，则不会重启任何服务。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
-msgid "Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
-msgstr "通过 PPPoE 转发来自 LAN 的新 IPv4 连接（TCP、UDP 和 ICMP 除外），例如 GRE 和 ESP。为让 PPTP 和 IPsec 使用同一公网 IP 地址，TCP 1723 和 UDP 500/4500 也走 PPPoE，即使上方已排除这些 UDP 端口。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 MAP-E。"
+msgid "Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
+msgstr "通过 PPPoE 转发来自 LAN 的新 IPv4 连接（TCP、UDP 和 ICMP 除外），例如 GRE 和 ESP。为让 PPTP 和 IPsec 使用同一公网 IP 地址，TCP 1723 和 UDP 500/4500 也走 PPPoE，即使上方已排除这些 UDP 端口。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 WAN6 和 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:595
-msgid "Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply."
-msgstr "将新的 LAN IPv4 UDP 流(如游戏和语音通话)经 WAN 区域中的 PPPoE 接口发送。适用于 MAP-E 拥塞时。WAN 区域中必须恰好有一个 PPPoE 接口；该接口断开期间，UDP 改走 MAP-E。更改此项会在应用时重启 MAP-E。"
+msgid "Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts WAN6 and MAP-E on Apply."
+msgstr "将新的 LAN IPv4 UDP 流(如游戏和语音通话)经 WAN 区域中的 PPPoE 接口发送。适用于 MAP-E 拥塞时。WAN 区域中必须恰好有一个 PPPoE 接口；该接口断开期间，UDP 改走 MAP-E。更改此项会在应用时重启 WAN6 和 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:746
 msgid "Service Port"
@@ -662,8 +662,8 @@ msgid "Some changes may have been saved. Check the list before retrying."
 msgstr "部分更改可能已保存。重试前请检查列表。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
-msgid "Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts MAP-E on Apply."
-msgstr "保留在 MAP-E 上的目标 UDP 端口，以空格分隔。默认将 DNS (53)、NTP (123) 和 QUIC (443) 保留在 MAP-E 上，使网页和视频流量继续使用 IPoE 带宽。更改此项会在应用时重启 MAP-E。"
+msgid "Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts WAN6 and MAP-E on Apply."
+msgstr "保留在 MAP-E 上的目标 UDP 端口，以空格分隔。默认将 DNS (53)、NTP (123) 和 QUIC (443) 保留在 MAP-E 上，使网页和视频流量继续使用 IPoE 带宽。更改此项会在应用时重启 WAN6 和 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:590
 msgid "Space-separated single ports that outbound NAT must not use, for example for a manual inbound rule. This does not open them, and Port Forwarding reserves its own ports. Takes effect on Apply without restarting MAP-E."

@@ -337,7 +337,7 @@ msgid "JP IPoE"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
-msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
+msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:419
@@ -618,11 +618,11 @@ msgid "Save the settings and run the setup. Nothing restarts when the running st
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
-msgid "Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts MAP-E."
+msgid "Send new LAN IPv4 traffic other than TCP, UDP and ICMP (such as GRE and ESP) via PPPoE. To keep PPTP and IPsec on the same public IP, this includes TCP 1723 and UDP 500/4500 even if excluded above. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:595
-msgid "Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts MAP-E on Apply."
+msgid "Send new LAN IPv4 UDP flows, such as games and voice calls, through the PPPoE interface in the WAN zone. Helps when MAP-E is congested. Needs exactly one PPPoE interface in the WAN zone; while it is down, UDP uses MAP-E. Changing this restarts WAN6 and MAP-E on Apply."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:746
@@ -655,7 +655,7 @@ msgid "Some changes may have been saved. Check the list before retrying."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
-msgid "Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts MAP-E on Apply."
+msgid "Space-separated destination UDP ports that stay on MAP-E. The default keeps DNS (53), NTP (123) and QUIC (443) on MAP-E, so web and video traffic keeps IPoE bandwidth. Changing this restarts WAN6 and MAP-E on Apply."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:590
