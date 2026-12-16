@@ -2389,9 +2389,12 @@ done
   assert.match(wan6Field[0], /o\.nocreate = false;/, 'WAN6 must allow a not-yet-created interface name');
   console.log('PASS WAN6 selector structure: existing interfaces, custom names and wan6 default');
   // The form must refuse what validate_config refuses (LuCI port() takes 0, 080).
-  const reservedValidate = js.match(/'dont_snat_to'[\s\S]*?o\.validate = (function[\s\S]*?\n\t\t\};)/);
-  assert(reservedValidate, 'reserved ports field has a backend-matching validator');
-  const checkReserved = new Function('_', 'return ' + reservedValidate[1].slice(0, -1))(text => text);
+  const portListValidator = js.match(/\nfunction validatePortList\([\s\S]*?\n\}/);
+  assert(portListValidator, 'port list fields share a backend-matching validator');
+  for (const option of ['dont_snat_to', 'udp_pppoe_exclude_ports'])
+    assert.match(js, new RegExp(`'${option}'[^\\n]*\\n(?:\\t\\to\\.[^\\n]*\\n)*?\\t\\to\\.validate = validatePortList;`),
+      `${option} uses the backend-matching validator`);
+  const checkReserved = new Function('_', portListValidator[0] + '\nreturn validatePortList;')(text => text);
   for (const value of ['', undefined, '2938', '2938 7088 10233', '65535', '  2938  '])
     assert.equal(checkReserved('cfg', value), true, `rejected ${value}`);
   for (const value of ['0', '65536', '2938-3000', 'abc', '080', '2938,7088', '2938.5', '100000'])
@@ -2515,25 +2518,25 @@ done
     view.forwardBusy = false;
     view.confirmForward(dual);
     for (const warning of [
-      /do not restart MAP-E or clear existing connections/,
-      /exposes the LAN service to the Internet.*Secure it first/,
-      /local checks do not guarantee future availability/,
-      /IPv6 rules survive MAP-E stop and plugin uninstall/,
-      /Delete here or in Firewall traffic rules; recreate after destination IPv6 changes/,
-      /two rules separately.*successful rules remain.*check existing rules before retrying/
+      /MAP-E is not restarted and existing connections are kept/,
+      /exposes the LAN service to the Internet.*Secure the service first/,
+      /local checks cannot guarantee that it stays reachable/,
+      /IPv6 rules stay after MAP-E is stopped and after this package is uninstalled/,
+      /Delete them here or under Firewall traffic rules, and recreate them if the device IPv6 address changes/,
+      /two separate rules, IPv4 first\. If IPv4 fails, IPv6 is not added; a rule that was already saved is kept\. Check the list before retrying/
     ]) assert.match(modalText(), warning, 'concise copy must retain the safety warning');
     await modal[modal.length - 1].children[2].attrs.click();
     assert.deepEqual(calls, failAt === 'forward_add' ? ['forward_add'] : ['forward_add', 'forward_add6']);
     assert.equal(view.forwardBusy, false);
-    if (failAt) assert(messages.some(message => /Partial completion is possible/.test(message)));
+    if (failAt) assert(messages.some(message => /Some changes may have been saved/.test(message)));
   }
   console.log('PASS device selection, IPv6 address filtering, family controls and dual-stack partial failures');
 
   nodes.length = 0;
   collect(view.renderStatusPanel());
   const statusNote = nodes.filter(node => node.tag === 'p').map(node => node.children).join('\n');
-  assert.match(statusNote, /whole router.*counters are cumulative/);
-  assert.match(statusNote, /not MAP-E port usage or Internet loss.*Unavailable is not zero/);
+  assert.match(statusNote, /counters cover the whole router and are cumulative/);
+  assert.match(statusNote, /do not measure MAP-E port usage or Internet packet loss.*Unavailable means the value could not be read, not zero/);
   assert.match(nodes.find(node => node.tag === 'table').attrs.style, /table-layout:fixed.*overflow-wrap:anywhere/,
     'expanded ranges must not squeeze labels or overflow narrow screens');
   const rangeDetails = nodes.filter(node => node.tag === 'details');
@@ -2612,7 +2615,7 @@ done
   assert.equal(dropField.get({ conntrack: { drop: 0 } }).text, '0');
   statusReply = { code: 0, stdout: '{"mape_state":"up"}' };
   await view.updateStatus();
-  assert.equal(elements['s-mape-state'].textContent, 'up', 'missing conntrack still shows interface status');
+  assert.equal(elements['s-mape-state'].textContent, 'Connected', 'missing conntrack still shows interface status');
   assert.equal(elements['s-ct-drop'].textContent, 'Unavailable');
   assert.equal(rangeValue.textContent, '-', 'missing ranges must clear the previous allocation');
   assert.equal(rangeSummary.textContent, 'Unavailable');
@@ -2756,20 +2759,21 @@ done
   orderedOps.length = 0; messages.length = 0;
   await view.applyIPoE(formMap, false);
   assert.deepEqual(orderedOps, ['save', 'commit:jp_ipoe', 'exec:apply', 'poll', 'poll', 'poll']);
-  assert(messages.some(m => /ERROR: WAN6 has no IPv6/.test(m)), 'detached failure must surface ERROR: lines');
-  assert(!messages.some(m => /IPoE configuration applied/.test(m)), 'a failed detached run is not a success');
+  assert(messages.some(m => /^Setup failed \(exit code 1\)\nERROR: WAN6 has no IPv6$/.test(m)),
+    'detached failure must surface only the ERROR: lines under a result header');
+  assert(!messages.some(m => /Setup finished and MAP-E is up/.test(m)), 'a failed detached run is not a success');
   applyLogs.push('JP_IPOE_UNCHANGED=1\nJP_IPOE_APPLY_RC=0\n');
   messages.length = 0;
   await view.applyIPoE(formMap, false);
-  assert(messages.some(m => /Settings unchanged and the tunnel is up/.test(m)));
+  assert(messages.some(m => /Nothing changed and MAP-E is up/.test(m)));
   const realNow = Date.now;
   Date.now = () => Infinity;
   applyLogs.push('starting\n');
   messages.length = 0;
   await view.applyIPoE(formMap, false);
   Date.now = realNow;
-  assert(messages.some(m => /still running or was interrupted/.test(m)), 'no result by the deadline must not claim success');
-  assert(!messages.some(m => /IPoE configuration applied/.test(m)));
+  assert(messages.some(m => /may still be running or was interrupted/.test(m)), 'no result by the deadline must not claim success');
+  assert(!messages.some(m => /Setup finished and MAP-E is up/.test(m)));
   messages.length = 0;
   executeCommand = (file, args) => {
     orderedOps.push(args[0] === 'apply_status' ? 'poll' : 'exec:' + args[0]);
@@ -2792,6 +2796,64 @@ done
   await view.applyIPoE(formMap, true);
   assert.deepEqual(orderedOps, [], 'read-only actions must not save, commit or execute');
   console.log('PASS real Apply/Repair save ordering, targeted commit, failure stops and read-only gates');
+
+  // Force Reconnect and Stop interrupt traffic: they confirm in a LuCI dialog
+  // and run only from its confirm button; the progress dialog shows the
+  // latest log line of the detached run.
+  view.canWrite = true;
+  orderedOps.length = 0;
+  view.confirmReconnect(formMap);
+  assert.deepEqual(orderedOps, [], 'Force Reconnect must wait for confirmation');
+  assert.match(modalText(), /reruns the full setup, even if nothing changed/);
+  assert.match(modalText(), /interrupted until the setup finishes/);
+  await modal[modal.length - 1].children[2].attrs.click();
+  assert.deepEqual(orderedOps, ['save', 'commit:jp_ipoe', 'exec:apply_repair', 'poll']);
+  assert.equal(modal[2].children[2].textContent, 'log line', 'progress shows the latest log line, not the RC marker');
+  orderedOps.length = 0;
+  view.confirmStop();
+  assert.deepEqual(orderedOps, [], 'Stop must wait for confirmation');
+  assert.match(modalText(), /WAN6 and IPv6 port forwarding rules are kept/);
+  await modal[modal.length - 1].children[2].attrs.click();
+  assert.deepEqual(orderedOps, ['exec:stop']);
+  view.canWrite = false;
+  modal = undefined;
+  view.confirmReconnect(formMap);
+  view.confirmStop();
+  assert.equal(modal, undefined, 'read-only users get no destructive dialog');
+  view.canWrite = true;
+  // While Apply is still saving, no other action may open a dialog over it
+  // or start a second run.
+  let releaseSave;
+  const slowMap = { save: () => { orderedOps.push('save'); return new Promise(resolve => { releaseSave = resolve; }); } };
+  orderedOps.length = 0;
+  messages.length = 0;
+  const pendingApply = view.applyIPoE(slowMap, false);
+  view.confirmStop();
+  view.confirmReconnect(formMap);
+  await view.applyIPoE(formMap, false);
+  assert.equal(modal, undefined, 'no dialog may replace a pending Apply');
+  assert.deepEqual(orderedOps, ['save'], 'a second action must not start while one is pending');
+  assert(messages.some(m => /Another IPoE action is still running/.test(m)));
+  releaseSave();
+  await pendingApply;
+  assert.deepEqual(orderedOps, ['save', 'commit:jp_ipoe', 'exec:apply', 'poll']);
+  assert.equal(view.actionBusy, false, 'the guard is released after the run');
+  console.log('PASS Force Reconnect/Stop confirmation, apply progress line, read-only dialogs and one action at a time');
+
+  // The MAP-E name check mirrors validate_interface_roles/validate_config.
+  const mapeValidate = js.match(/'mape_iface'[\s\S]*?o\.validate = (function[\s\S]*?\n\t\t\};)/);
+  assert(mapeValidate, 'MAP-E interface field has a backend-matching validator');
+  const checkMape = new Function('_', 'return ' + mapeValidate[1].slice(0, -1))(text => text);
+  const mapeSection = { section: { formvalue: () => 'wan6' } };
+  for (const value of ['', 'wan6mape', 'map_e1', 'abcdefghijk'])
+    assert.equal(checkMape.call(mapeSection, 'config', value), true, `rejected ${value}`);
+  for (const value of ['abcdefghijkl', 'wan6-mape', 'wan 6', 'lan', 'wan6'])
+    assert.notEqual(checkMape.call(mapeSection, 'config', value), true, `accepted ${value}`);
+  assert.equal(view.forwardState({ inspection_failed: true, active: true }), 'Firewall state unavailable');
+  assert.equal(view.forwardState({ pending_remove: true }), 'Removal pending; delete again');
+  assert.equal(view.forwardState({ active: true }), 'Active');
+  assert.match(view.forwardState({ active: false }), /^Inactive/);
+  console.log('PASS MAP-E interface name validation and forward state labels');
 
   assert.equal(view.detectBR, undefined, 'BR detection without MAP prefixes cannot work');
   assert.equal(view.saveAndApplyBR, undefined);
@@ -2950,6 +3012,31 @@ PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
   ]) {
     assert(potText.includes(`msgid "${msgid}"`), `pot missing ${msgid}`);
     assert(zhPoText.includes(`msgid "${msgid}"`), `zh_Hans po missing ${msgid}`);
+  }
+  // Every UI string is in the template and translated in each language, with
+  // its %s/%d placeholders and markup intact (fmt() substitutes in order).
+  const poEntries = text => new Map([...text.matchAll(/^msgid (".*")\nmsgstr (".*")$/gm)]
+    .map(m => [JSON.parse(m[1]), JSON.parse(m[2])]));
+  // The extractor below only sees single-quoted literals and one-line entries,
+  // so refuse every other form instead of silently skipping it.
+  assert.equal((js.match(/\b_\(/g) || []).length, (js.match(/\b_\(\s*'(?:[^'\\]|\\.)*'\s*\)/g) || []).length,
+    'every _() call takes one single-quoted literal');
+  const poEntriesChecked = (text, file) => {
+    const entries = poEntries(text);
+    assert.equal(entries.size, (text.match(/^msgid /gm) || []).length, `${file} has only one-line, unique entries`);
+    return entries;
+  };
+  const potEntries = poEntriesChecked(potText, 'pot');
+  const uiMsgids = [...new Set([...js.matchAll(/\b_\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g)].map(m => m[1].replace(/\\(.)/g, '$1')))];
+  const markup = text => (text.match(/%[sd]|<[^>]+>/g) || []).join(' ');
+  for (const lang of ['zh_Hans', 'ja']) {
+    const po = poEntriesChecked(read(`po/${lang}/jp_ipoe.po`), lang);
+    for (const id of uiMsgids) {
+      assert(potEntries.has(id), `pot missing ${id}`);
+      assert(po.get(id), `${lang} po missing or empty ${id}`);
+      assert.equal(markup(po.get(id)), markup(id), `${lang} keeps placeholders and markup of ${id}`);
+    }
+    assert.deepEqual([...po.keys()].sort(), [...potEntries.keys()].sort(), `${lang} po matches the template`);
   }
   const pkgMakefile = read('Makefile');
   assert.doesNotMatch(pkgMakefile, /kmod-mape-snat|mape-snat-ctl/,
