@@ -112,15 +112,27 @@ Parameters covers them.
 | **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
 | **Route Other Protocols via PPPoE** | Routes GRE, ESP and all other IPv4 protocols except TCP, UDP and ICMP over PPPoE for new connections from the LAN. To keep PPTP and IPsec on one public address, TCP 1723 and UDP 500/4500 also use PPPoE regardless of the UDP switch and exclusions. Requires exactly one PPPoE interface in the WAN firewall zone. |
+| **Return PPPoE Inbound Replies via PPPoE** | Keeps replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one PPPoE interface in the WAN firewall zone. |
 | **Liberal TCP Conntrack** | Stops the firewall from dropping out-of-window TCP packets, which can stall connections when flow offloading is on. Applies to the whole router without restarting MAP-E. Turning it off, or **Stop IPoE**, restores the kernel default. |
 
-Both PPPoE switches are off by default. Changing either switch or the active
+All three PPPoE switches are off by default. Changing any switch or the active
 UDP exclusions restarts MAP-E on Apply. Reconnect existing sessions to change
 paths. **Route UDP via PPPoE** also moves UDP peer-to-peer traffic, such as
 BitTorrent. **Route Other Protocols via PPPoE** moves even IPsec sessions that
-would work over MAP-E with NAT-T. PPPoE may be congested in the evening.
-If PPPoE goes down, routing falls back to MAP-E, where protocols without
-ports such as GRE and ESP may not work with a shared IPv4 address.
+would work over MAP-E with NAT-T. When using **Return PPPoE Inbound Replies via
+PPPoE** with UPnP, set `miniupnpd`'s `external_iface` to your WAN PPPoE
+interface. Existing long-lived UDP sessions with frequent keepalives (such as
+WireGuard) keep their prior unmarked conntrack entry until cleared
+(`conntrack -F`) or restarted. Router-local UDP services only return via PPPoE
+when they reply from the PPPoE interface IP (WireGuard does this automatically;
+OpenVPN UDP needs `multihome`; wildcard `0.0.0.0` daemons without `IP_PKTINFO`
+pick the MAP-E source address); for router-local TCP services, setting
+`net.ipv4.tcp_fwmark_accept=1` lets `SYN-ACK` use PPPoE routing and MTU directly
+instead of relying on PMTU discovery. Note that priority 4599/4600 rules sit
+ahead of Tailscale policy rules (5210–5270), so forwarding PPPoE inbound
+connections into a Tailscale subnet is not supported. PPPoE may be congested in
+the evening. If PPPoE goes down, routing falls back to MAP-E, where protocols
+without ports such as GRE and ESP may not work with a shared IPv4 address.
 
 ## Buttons
 
@@ -231,6 +243,7 @@ logread -e jp-ipoe
 | Some HTTPS sites hang while others load | `nft list table inet fw4` should list `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`. If not, use **Force Reconnect**. |
 | LAN devices get no IPv6 | Check whether your line delegates a prefix, and set **LAN IPv6 Relay** to match. |
 | PPTP or IPsec fails over shared IPv4 | If you have PPPoE, try **Route Other Protocols via PPPoE** and reconnect. Routing alone does not guarantee NAT traversal. PPTP may also need the PPTP helper from `kmod-nf-nathelper-extra` enabled on the LAN. |
+| Inbound PPPoE forwards, UPnP or router WireGuard fail while MAP-E is up | Turn on **Return PPPoE Inbound Replies via PPPoE** so replies return over PPPoE rather than MAP-E. For UPnP, also set `miniupnpd`'s `external_iface` to the WAN PPPoE interface and open any router-hosted service ports in the firewall. If you manually enabled strict reverse-path filtering (`rp_filter=1`), also set `src_valid_mark=1`. |
 | Games lag in the evening but not during the day | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8`. If only MAP-E jitters, turn on **Route UDP via PPPoE**. |
 | On MediaTek vendor firmware such as GL.iNet, downloads stall after a few dozen KB | Search the log for `MediaTek HNAT`. Its hardware offload handles MAP-E or DS-Lite, not both, and the app leaves it alone while DS-Lite is active. |
 | New connections sometimes fail under heavy use, such as many downloads or peer-to-peer traffic | With the default nftables backend, one of your port ranges may be full. Try the **Kernel module** SNAT backend. |

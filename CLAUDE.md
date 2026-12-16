@@ -68,10 +68,10 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.
 
 **PPPoE split routing / liberal TCP conntrack**
-- All are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.
-- `udp_via_pppoe` and `other_via_pppoe` share the UDP split network/fw4 state. Keep it while either is on, compare it in `configuration_is_current` (`udp_split_is_current`) and require exactly one WAN-zone PPPoE section; never pick one.
+- All are opt-in managed state, removed by `teardown_managed_ipoe`. Owned names only: `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`, `network.jp_ipoe_udp_local_rule`/`jp_ipoe_udp_rule`/`jp_ipoe_udp_route`, `/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf`.
+- `udp_via_pppoe`, `other_via_pppoe` and `reply_via_pppoe` share the UDP split network/fw4 state. Keep it while any is on, compare it in `configuration_is_current` (`udp_split_is_current`) and require exactly one WAN-zone PPPoE section (at most 9 chars for `pppoe-<sec>` when `reply_via_pppoe=1`); never pick one.
 - Other protocols exclude TCP/UDP/ICMP except TCP 1723 and UDP 500/4500. Keep these with GRE/ESP regardless of the UDP exclusions.
-- Mark only LAN-ingress new flows with bit `0x10000000`; never touch fw4/Tailscale's `0x00ff0000` or WAN ingress.
+- Use bit `0x10000000` only; never touch fw4/Tailscale's `0x00ff0000` or MAP-E ingress. Mark WAN ingress only on `pppoe-<sec>` when `reply_via_pppoe=1`, with priority-4599 `lookup main suppress_prefixlength 0` and `jp_ipoe_udp_pppoe_out` (`type route hook output priority mangle`) for local replies; never bypass fw4 filtering.
 - `tcp_be_liberal` is runtime-only and is re-applied on the unchanged path. Reset to `0` only when the package's own sysctl file existed.
 
 **IPv4 forwarding**

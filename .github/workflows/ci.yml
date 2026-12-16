@@ -27,6 +27,8 @@ jobs:
         run: python3 -m py_compile tests/snat-collision.py tests/snat-backend-switch.py
       - name: Check native MSS clamp test syntax
         run: sh -n tests/mss-clamp.sh
+      - name: Check native PPPoE return test syntax
+        run: sh -n tests/pppoe-return.sh
 
   snat-kernel:
     name: Linux netns SNAT verification
@@ -47,6 +49,8 @@ jobs:
           sudo python3 tests/snat-collision.py --scenario rotation
       - name: Run isolated kernel MSS clamp check
         run: sudo sh tests/mss-clamp.sh
+      - name: Run isolated kernel PPPoE return routing check
+        run: sudo sh tests/pppoe-return.sh
 
   sdk-check:
     name: OpenWrt 25.12 SDK compile check

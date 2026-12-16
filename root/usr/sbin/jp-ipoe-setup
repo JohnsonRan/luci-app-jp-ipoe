@@ -35,13 +35,15 @@ IFACE_DOWN_WAIT_TIMEOUT="4"
 MAPE_UP_WAIT_TIMEOUT="30"
 UNINSTALL_WAIT_TIMEOUT="30"
 IFACE_STATE_POLL_INTERVAL="1"
-# Both PPPoE options share the original UDP split state and one mark bit
+# All PPPoE split options share the original UDP split state and one mark bit
 # outside fw4/Tailscale's 0x00ff0000.
 UDP_SPLIT_MARK="0x10000000"
 UDP_SPLIT_TABLE="4600"
 UDP_SPLIT_PRIORITY="4600"
+UDP_SPLIT_LOCAL_PRIORITY="4599"
 UDP_SPLIT_NFT="/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft"
 UDP_SPLIT_RULE="jp_ipoe_udp_rule"
+UDP_SPLIT_LOCAL_RULE="jp_ipoe_udp_local_rule"
 UDP_SPLIT_ROUTE="jp_ipoe_udp_route"
 MSS_CLAMP_NFT="/etc/nftables.d/61-jp-ipoe-mss-clamp.nft"
 TCP_LIBERAL_SYSCTL="/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf"
@@ -563,10 +565,14 @@ setup_pppoe_fallback_metrics() {
 }
 
 pppoe_split_enabled() {
+	[ "$UDP_VIA_PPPOE" = 1 ] || [ "$OTHER_VIA_PPPOE" = 1 ] || [ "$REPLY_VIA_PPPOE" = 1 ]
+}
+
+pppoe_lan_split_enabled() {
 	[ "$UDP_VIA_PPPOE" = 1 ] || [ "$OTHER_VIA_PPPOE" = 1 ]
 }
 
-# Both modes need exactly one PPPoE uplink in the selected WAN zone.
+# All split modes need exactly one PPPoE uplink in the selected WAN zone.
 find_udp_split_pppoe() {
 	local sections
 	sections="$(find_wan_pppoe_sections)" || return 1
@@ -584,10 +590,27 @@ find_lan_device() {
 	printf '%s' "$dev"
 }
 
-# fw4 include inside table inet fw4. Only classify new LAN IPv4 flows;
-# restore the shared routing bit on subsequent packets from the LAN.
+# netifd names every PPPoE L3 interface "pppoe-<section>" regardless of whether
+# PPPoE is currently up (e.g. during boot teardown).
+find_pppoe_device() {
+	local section="$1"
+	case "$section" in
+		''|*[!A-Za-z0-9_]*)
+			log_err "Unsafe PPPoE interface name '$section' for PPPoE inbound reply routing."
+			return 1
+			;;
+	esac
+	[ "${#section}" -le 9 ] || {
+		log_err "PPPoE interface name '$section' must be at most 9 characters (pppoe- prefix)."
+		return 1
+	}
+	printf 'pppoe-%s' "$section"
+}
+
+# fw4 include inside table inet fw4. Classify selected new LAN IPv4 flows and,
+# when enabled, new flows arriving on PPPoE; restore the shared routing bit.
 render_udp_split_nft() {
-	local lan_dev="$1" ports dport="" lan mark
+	local lan_dev="$1" pppoe_dev="$2" ports dport="" lan mark
 	lan="iifname \"$lan_dev\" meta nfproto ipv4"
 	mark="ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } ct mark set ct mark | $UDP_SPLIT_MARK"
 	cat <<EOF
@@ -609,14 +632,35 @@ EOF
 	$lan ct state new udp dport { 500, 4500 } $mark
 EOF
 	fi
-	cat <<EOF
+	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+		printf '\t%s\n' "iifname \"$pppoe_dev\" meta nfproto ipv4 ct state new ct mark set ct mark | $UDP_SPLIT_MARK"
+		cat <<EOF
+	iifname != "lo" iifname != "map-$MAPE_IFACE" meta nfproto ipv4 ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK meta mark set meta mark | $UDP_SPLIT_MARK
+}
+chain jp_ipoe_udp_pppoe_out {
+	type route hook output priority mangle; policy accept;
+	meta nfproto ipv4 ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK meta mark set meta mark | $UDP_SPLIT_MARK
+}
+EOF
+	else
+		cat <<EOF
 	$lan ct mark & $UDP_SPLIT_MARK == $UDP_SPLIT_MARK meta mark set meta mark | $UDP_SPLIT_MARK
 }
 EOF
+	fi
 }
 
 # Prints the owned UCI state as "key value" lines for writes and comparison.
 udp_split_uci_state() {
+	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+		cat <<EOF
+network.$UDP_SPLIT_LOCAL_RULE rule
+network.$UDP_SPLIT_LOCAL_RULE.mark $UDP_SPLIT_MARK/$UDP_SPLIT_MARK
+network.$UDP_SPLIT_LOCAL_RULE.lookup main
+network.$UDP_SPLIT_LOCAL_RULE.suppress_prefixlength 0
+network.$UDP_SPLIT_LOCAL_RULE.priority $UDP_SPLIT_LOCAL_PRIORITY
+EOF
+	fi
 	cat <<EOF
 network.$UDP_SPLIT_RULE rule
 network.$UDP_SPLIT_RULE.mark $UDP_SPLIT_MARK/$UDP_SPLIT_MARK
@@ -632,11 +676,16 @@ EOF
 # Written during the start pipeline; bringup's ifup reloads netifd (rule and
 # route) and its fw4 reload loads the include.
 apply_udp_split() {
-	local pppoe lan_dev content key value
+	local pppoe lan_dev="" pppoe_dev="" content key value
 	pppoe_split_enabled || { remove_udp_split; return; }
 	pppoe="$(find_udp_split_pppoe)" || return 1
-	lan_dev="$(find_lan_device)" || return 1
-	content="$(render_udp_split_nft "$lan_dev")"
+	if pppoe_lan_split_enabled; then
+		lan_dev="$(find_lan_device)" || return 1
+	fi
+	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+		pppoe_dev="$(find_pppoe_device "$pppoe")" || return 1
+	fi
+	content="$(render_udp_split_nft "$lan_dev" "$pppoe_dev")"
 	if [ "$(cat "$UDP_SPLIT_NFT" 2>/dev/null)" != "$content" ]; then
 		mkdir -p "${UDP_SPLIT_NFT%/*}" &&
 		printf '%s\n' "$content" > "$UDP_SPLIT_NFT.tmp" &&
@@ -645,6 +694,10 @@ apply_udp_split() {
 			log_err "Cannot write $UDP_SPLIT_NFT."
 			return 1
 		}
+	fi
+	if [ "$REPLY_VIA_PPPOE" != 1 ] &&
+		uci -q get network."$UDP_SPLIT_LOCAL_RULE" >/dev/null 2>&1; then
+		uci delete network."$UDP_SPLIT_LOCAL_RULE" || return 1
 	fi
 	while read -r key value; do
 		uci set "$key=$value" || return 1
@@ -658,6 +711,9 @@ EOF
 	if [ "$OTHER_VIA_PPPOE" = 1 ]; then
 		log "Other IPv4 protocols via PPPoE: new LAN flows including PPTP and IPsec use $pppoe."
 	fi
+	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+		log "PPPoE inbound reply routing: replies to flows arriving on $pppoe_dev return via $pppoe."
+	fi
 }
 
 # Remove owned state only; reload just what changed so teardown takes effect.
@@ -668,7 +724,7 @@ remove_udp_split() {
 		fw4 reload 2>/dev/null || return 1
 		log "Removed PPPoE split routing firewall include."
 	fi
-	for section in "$UDP_SPLIT_RULE" "$UDP_SPLIT_ROUTE"; do
+	for section in "$UDP_SPLIT_LOCAL_RULE" "$UDP_SPLIT_RULE" "$UDP_SPLIT_ROUTE"; do
 		uci -q get network."$section" >/dev/null 2>&1 || continue
 		uci delete network."$section" || return 1
 		net=1
@@ -680,14 +736,24 @@ remove_udp_split() {
 }
 
 udp_split_is_current() {
-	local pppoe lan_dev key value
+	local pppoe lan_dev="" pppoe_dev="" key value
 	if ! pppoe_split_enabled; then
-		[ ! -e "$UDP_SPLIT_NFT" ] && option_matches "network.$UDP_SPLIT_RULE" "" &&
+		[ ! -e "$UDP_SPLIT_NFT" ] && option_matches "network.$UDP_SPLIT_LOCAL_RULE" "" &&
+			option_matches "network.$UDP_SPLIT_RULE" "" &&
 			option_matches "network.$UDP_SPLIT_ROUTE" ""
 		return
 	fi
-	pppoe="$(find_udp_split_pppoe)" && lan_dev="$(find_lan_device)" || return 1
-	[ "$(cat "$UDP_SPLIT_NFT" 2>/dev/null)" = "$(render_udp_split_nft "$lan_dev")" ] || return 1
+	pppoe="$(find_udp_split_pppoe)" || return 1
+	if pppoe_lan_split_enabled; then
+		lan_dev="$(find_lan_device)" || return 1
+	fi
+	if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+		pppoe_dev="$(find_pppoe_device "$pppoe")" || return 1
+	fi
+	[ "$(cat "$UDP_SPLIT_NFT" 2>/dev/null)" = "$(render_udp_split_nft "$lan_dev" "$pppoe_dev")" ] || return 1
+	if [ "$REPLY_VIA_PPPOE" != 1 ]; then
+		option_matches "network.$UDP_SPLIT_LOCAL_RULE" "" || return 1
+	fi
 	while read -r key value; do
 		option_matches "$key" "$value" || return 1
 	done <<EOF
@@ -737,7 +803,8 @@ remove_managed_includes() {
 	else
 		nft list chain inet fw4 jp_ipoe_mss_clamp >/dev/null 2>&1 ||
 			nft list chain inet fw4 jp_ipoe_mss_clamp_out >/dev/null 2>&1 ||
-			nft list chain inet fw4 jp_ipoe_udp_pppoe >/dev/null 2>&1 || return 0
+			nft list chain inet fw4 jp_ipoe_udp_pppoe >/dev/null 2>&1 ||
+			nft list chain inet fw4 jp_ipoe_udp_pppoe_out >/dev/null 2>&1 || return 0
 	fi
 	fw4 reload 2>/dev/null || { log_err "Cannot reload fw4 after removing managed includes."; return 1; }
 	log "Removed managed firewall includes."
@@ -1046,7 +1113,7 @@ validate_interface_roles() {
 }
 
 validate_config() {
-	local port
+	local port pppoe_split_sec
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
@@ -1100,7 +1167,10 @@ validate_config() {
 		done
 	fi
 	if pppoe_split_enabled; then
-		find_udp_split_pppoe >/dev/null || return 1
+		pppoe_split_sec="$(find_udp_split_pppoe)" || return 1
+		if [ "$REPLY_VIA_PPPOE" = 1 ]; then
+			find_pppoe_device "$pppoe_split_sec" >/dev/null || return 1
+		fi
 	fi
 
 	validate_interface_roles || return 1
