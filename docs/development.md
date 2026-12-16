@@ -414,20 +414,28 @@ full pipeline (`apply_firewall_config`), compared by `configuration_is_current`
 (`mss_clamp_is_current`), loaded by bringup's `fw4 reload` and removed by
 `teardown_managed_ipoe`. There is no option to disable it.
 
-### UDP via PPPoE and TCP conntrack tuning
+### PPPoE split routing and TCP conntrack tuning
 
-Both options are off by default and are managed state: Stop (and therefore
+All three options are off by default and are managed state: Stop (and therefore
 uninstall and a failed start's rollback) removes them.
 
-`udp_via_pppoe` is part of the full pipeline (`apply_firewall_config`) because
-it writes network UCI and an fw4 include. `configuration_is_current` compares
-it through `udp_split_is_current`, so toggling it or changing
-`udp_pppoe_exclude_ports` takes the full path, which restarts MAP-E. Owned state:
+Both `udp_via_pppoe` and `other_via_pppoe` use the full pipeline
+(`apply_firewall_config`). They share the original UDP split state until
+both are off. `configuration_is_current` compares the rendered include and
+network UCI through `udp_split_is_current`, so toggling either switch or
+changing active UDP exclusions restarts MAP-E.
+
+- `udp_via_pppoe` selects UDP except for `udp_pppoe_exclude_ports`.
+- `other_via_pppoe` selects protocols other than TCP, UDP and ICMP. It also
+  selects TCP 1723 and UDP 500/4500 independently of the UDP exclusions to
+  keep PPTP and IPsec control and data traffic on the same uplink.
+
+Owned state:
 
 - `/etc/nftables.d/60-jp-ipoe-udp-pppoe.nft`: chain `jp_ipoe_udp_pppoe` in
-  `inet fw4`, prerouting at `mangle - 1`. New IPv4 UDP flows from the `lan`
-  L3 device to non-private destinations, excluding the listed destination
-  ports, get ct mark bit `0x10000000`, copied to the packet mark. The bit is
+  `inet fw4`, prerouting at `mangle - 1`. Selected new IPv4 flows from the `lan`
+  L3 device to non-private unicast destinations get ct mark bit `0x10000000`,
+  copied to the packet mark on LAN ingress. The bit is
   outside fw4/Tailscale's `0x00ff0000`. Only `iifname` of LAN matches, so WAN
   ingress (including DNAT forwards) and router-originated traffic are untouched.
 - `network.jp_ipoe_udp_rule` (`fwmark 0x10000000/0x10000000 lookup 4600`,

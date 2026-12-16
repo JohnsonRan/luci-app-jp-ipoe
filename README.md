@@ -109,13 +109,18 @@ Parameters covers them.
 | --- | --- |
 | **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-mape-snat` and `mape-snat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
 | **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
-| **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection while TCP stays on MAP-E. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
+| **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
+| **Route Other Protocols via PPPoE** | Routes GRE, ESP and all other IPv4 protocols except TCP, UDP and ICMP over PPPoE for new connections from the LAN. To keep PPTP and IPsec on one public address, TCP 1723 and UDP 500/4500 also use PPPoE regardless of the UDP switch and exclusions. Requires exactly one PPPoE interface in the WAN firewall zone. |
 | **Liberal TCP Conntrack** | Stops the firewall from dropping out-of-window TCP packets, which can stall connections when flow offloading is on. Applies to the whole router without restarting MAP-E. Turning it off, or **Stop IPoE**, restores the kernel default. |
 
-Changing either UDP option restarts MAP-E on Apply. UDP connections that are
-already open keep their path until they expire. Peer-to-peer apps that use UDP,
-such as BitTorrent, also move to PPPoE.
+Both PPPoE switches are off by default. Changing either switch or the active
+UDP exclusions restarts MAP-E on Apply. Reconnect existing sessions to change
+paths. **Route UDP via PPPoE** also moves UDP peer-to-peer traffic, such as
+BitTorrent. **Route Other Protocols via PPPoE** moves even IPsec sessions that
+would work over MAP-E with NAT-T. PPPoE may be congested in the evening.
+If PPPoE goes down, routing falls back to MAP-E, where protocols without
+ports such as GRE and ESP may not work with a shared IPv4 address.
 
 ## Buttons
 
@@ -225,6 +230,7 @@ logread -e jp-ipoe
 | The tunnel is connected but IPv4 does not work | Check **Use Legacy MAP**, the BR address, the assigned ports and that the MAP-E interface is in the WAN firewall zone. Wrong or incomplete manual parameters are the usual cause. |
 | Some HTTPS sites hang while others load | `nft list table inet fw4` should list `jp_ipoe_mss_clamp` and `jp_ipoe_mss_clamp_out`. If not, use **Force Reconnect**. |
 | LAN devices get no IPv6 | Check whether your line delegates a prefix, and set **LAN IPv6 Relay** to match. |
+| PPTP or IPsec fails over shared IPv4 | If you have PPPoE, try **Route Other Protocols via PPPoE** and reconnect. Routing alone does not guarantee NAT traversal. PPTP may also need the PPTP helper from `kmod-nf-nathelper-extra` enabled on the LAN. |
 | Games lag in the evening but not during the day | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8`. If only MAP-E jitters, turn on **Route UDP via PPPoE**. |
 | On MediaTek vendor firmware such as GL.iNet, downloads stall after a few dozen KB | Search the log for `MediaTek HNAT`. Its hardware offload handles MAP-E or DS-Lite, not both, and the app leaves it alone while DS-Lite is active. |
 | New connections sometimes fail under heavy use, such as many downloads or peer-to-peer traffic | With the default nftables backend, one of your port ranges may be full. Try the **Kernel module** SNAT backend. |
