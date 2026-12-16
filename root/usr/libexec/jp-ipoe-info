@@ -49,12 +49,19 @@ jp_ipoe_info_conntrack() {
 jp_ipoe_info_snat() {
 	local mape_iface="$1"
 	local safe_cfg backend="" selected="" exhausted="" budget_miss="" active_claims=""
-	local stats_out="" line key val
+	local ports="" extended="" nat_fail=""
+	local get_out="" stats_out="" line key val
 
 	safe_cfg="$(printf '%s' "$mape_iface" | tr -c 'A-Za-z0-9_' '_')"
 	if command -v mape-snat-ctl >/dev/null 2>&1 &&
-		mape-snat-ctl get --ifname "map-$mape_iface" >/dev/null 2>&1; then
+		get_out="$(mape-snat-ctl get --ifname "map-$mape_iface" 2>/dev/null)"; then
 		backend="kmod"
+		# "map-x (ifname): ip=... ports=N budget=N stride=N": ports is the
+		# set after forwarding reservations.
+		for line in $get_out; do
+			case "$line" in ports=*) val="${line#ports=}" ;; *) continue ;; esac
+			case "$val" in ''|*[!0-9]*) ;; *) ports="$val" ;; esac
+		done
 		if stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
 			for line in $stats_out; do
 				key="${line%%=*}"
@@ -65,6 +72,8 @@ jp_ipoe_info_snat() {
 					exhausted) exhausted="$val" ;;
 					budget_miss) budget_miss="$val" ;;
 					active_claims) active_claims="$val" ;;
+					extended) extended="$val" ;;
+					nat_fail) nat_fail="$val" ;;
 				esac
 			done
 		fi
@@ -78,6 +87,9 @@ jp_ipoe_info_snat() {
 	json_add_string exhausted "$exhausted"
 	json_add_string budget_miss "$budget_miss"
 	json_add_string active_claims "$active_claims"
+	json_add_string ports "$ports"
+	json_add_string extended "$extended"
+	json_add_string nat_fail "$nat_fail"
 	json_close_object
 }
 

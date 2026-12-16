@@ -3030,8 +3030,9 @@ CTL_DIR3="$(cd "$TEST_TMP/ctl-bin3" && pwd)"
 cat > "$TEST_TMP/ctl-bin3/mape-snat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
-  get) [ "$2 $3" = '--ifname map-wan6mape' ] ;;
-  stats) printf 'selected=42\nexhausted=1\nbudget_miss=0\nactive_claims=0\n' ;;
+  get) [ "$2 $3" = '--ifname map-wan6mape' ] &&
+    echo 'map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619' ;;
+  stats) printf 'selected=42\nexhausted=1\nbudget_miss=2\nactive_claims=0\nextended=5\nnat_fail=0\nhook_registered=1\n' ;;
   *) exit 1 ;;
 esac
 CTL
@@ -3043,6 +3044,9 @@ PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
   assert.match(kmodStatusOut, /^snat_backend=kmod$/m);
   assert.match(kmodStatusOut, /^selected=42$/m);
   assert.match(kmodStatusOut, /^exhausted=1$/m);
+  assert.match(kmodStatusOut, /^ports=1004$/m);
+  assert.match(kmodStatusOut, /^extended=5$/m);
+  assert.match(kmodStatusOut, /^nat_fail=0$/m);
 
   // LuCI UI + i18n + Makefile checks for snat_backend
   assert.match(js, /form\.ListValue,\s*'snat_backend'/);
@@ -3051,19 +3055,38 @@ PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
   const backendField = view.statusFields().find(f => f.id === 's-snat-backend');
   assert(backendField, 'statusFields includes s-snat-backend');
   assert.equal(backendField.get({ snat_backend: 'kmod', mape_snat: { selected: '42', exhausted: '1' } }).text,
-    'Kernel module (mape_snat) (Mapped flows: 42, Exhausted: 1)');
-  assert.equal(backendField.get({ snat_backend: 'nft' }).text, 'nftables (weighted rotation)');
+    'Kernel module');
+  assert.equal(backendField.get({ snat_backend: 'nft' }).text, 'nftables');
+  // Kernel module counters: own section, failures summed and itemised.
+  const snatField = id => view.statusFields().find(f => f.id === id);
+  const kmodData = { snat_backend: 'kmod', port_info: '1000-1015 2000-2015',
+    mape_snat: { ports: '30', selected: '42', extended: '5', exhausted: '1', budget_miss: '2', nat_fail: '0' } };
+  assert.equal(snatField('s-snat-ports').get(kmodData).text, '30 (2 reserved for port forwarding)');
+  assert.equal(snatField('s-snat-ports').get({ ...kmodData, port_info: '1000-1029' }).text, '30');
+  assert.equal(snatField('s-snat-ports').get({ mape_snat: {} }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-selected').get(kmodData).text, '42');
+  assert.equal(snatField('s-snat-extended').get(kmodData).text, '5');
+  const failed = snatField('s-snat-failed').get(kmodData);
+  assert.equal(failed.text, '3 (no free port: 1, search limit: 2, NAT error: 0)');
+  assert.equal(failed.ok, false);
+  assert.equal(snatField('s-snat-failed').get({ mape_snat: { exhausted: '0', budget_miss: '0', nat_fail: '0' } }).text, '0');
+  assert.equal(snatField('s-snat-failed').get({ mape_snat: { exhausted: '' } }).text, 'Unavailable');
+  assert.match(js, /'jp-snat-section'[\s\S]*display:none/);
+  assert.match(js, /snatSection\.style\.display = data\.snat_backend === 'kmod'/);
+  // Option labels stay short; the trade-off lives in the description.
+  assert.match(js, /o\.value\('nft', 'nftables'\);/);
+  assert.match(js, /o\.value\('kmod', _\('Kernel module'\)\);/);
   assert.equal(backendField.get({ snat_backend: '' }).text, '-');
   const potText = read('po/templates/jp_ipoe.pot');
   const zhPoText = read('po/zh_Hans/jp_ipoe.po');
   for (const msgid of [
     'SNAT Backend',
-    'Mapped flows',
-    'Exhausted',
-    'Kernel module (mape_snat)',
-    'nftables (weighted rotation)',
-    'nftables (weighted rotation, default)',
-    'Kernel module (mape_snat, cross-block search)'
+    'Kernel module',
+    'Kernel Module SNAT',
+    'Usable Ports',
+    'Mapped Connections',
+    'Extended Searches',
+    'Failed Allocations'
   ]) {
     assert(potText.includes(`msgid "${msgid}"`), `pot missing ${msgid}`);
     assert(zhPoText.includes(`msgid "${msgid}"`), `zh_Hans po missing ${msgid}`);

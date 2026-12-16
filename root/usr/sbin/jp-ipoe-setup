@@ -271,9 +271,12 @@ get_ipv6_prefix() {
 		return 1
 	fi
 
-	address_prefix64 "$ip6"
+	p64="$(address_prefix64 "$ip6")" || return 1
+	log "IPv6 /64 prefix from address fallback: $p64"
+	echo "$p64"
 }
 
+# Pure conversion, also used for comparisons: keep it silent on success.
 address_prefix64() {
 	local ip6="$1" p64
 	p64=$(printf '%s\n' "$ip6" | awk '
@@ -309,9 +312,7 @@ address_prefix64() {
 		return 1
 	fi
 
-	log "IPv6 /64 prefix from address fallback: $p64"
 	echo "$p64"
-	return 0
 }
 
 ensure_wan_device_ipv6() {
