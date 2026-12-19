@@ -422,13 +422,12 @@ jp_forward_render wan6mape 203.0.113.1 '1000-1005'
 `);
   assert.equal(rendered, 'INIT\nfirewall[\nsaved\nother\n]\nDUMP\nINIT\nfirewall[\nsaved\n]\nDUMP\nINIT\nfirewall[\n]\nDUMP\n');
 
-  const protocol = read('root/usr/share/jp-ipoe/map.sh')
+  const protocol = read('root/lib/netifd/proto/jpipoe.sh')
     .replace(/^\. \/usr\/share\/jp-ipoe\/forward\.sh$/m, '')
-    .replaceAll('/tmp/map-', tmp + '/map-')
-    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
+    .replaceAll('/tmp/map-', tmp + '/map-');
   const protocolMocks = `
 json_get_vars() { local v; for v in "$@"; do case "$v" in
- maptype) export "$v=map-e";; tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
+ tunlink) export "$v=wan6";; zone) export "$v=wan";; *) export "$v=";; esac; done; }
 mapcalc() { echo 'RULE_BMR=1 RULE_COUNT=1 RULE_1_IPV4ADDR=203.0.113.1 RULE_1_IPV6ADDR=2001:db8::1 RULE_1_BR=2001:db8::2 RULE_1_PD6IFACE=wan6 RULE_1_PORTSETS="1000-1005"'; }
 for fn in proto_add_host_dependency proto_init_update proto_add_ipv4_address proto_add_tunnel proto_close_tunnel proto_add_ipv4_route proto_add_data proto_close_data proto_block_restart; do eval "$fn() { :; }"; done
 proto_notify_error() { echo "ERROR=$2"; }
@@ -445,10 +444,10 @@ jp_ipoe_run_helper() { shift; apply_rules "$@"; }
 `;
   const integration = run('full protocol: commit reserved SNAT before dynamic redirect and update', protocolMocks + `
 echo SUCCESS
-proto_map_setup wan6mape wan6mape
+proto_jpipoe_setup wan6mape wan6mape
 echo NFT_FAILURE
 nft() { cat >/dev/null; return 1; }
-proto_map_setup wan6mape wan6mape
+proto_jpipoe_setup wan6mape wan6mape
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
   assert(integration.indexOf('SNAT_COMMIT') < integration.indexOf('type=redirect'));
   assert(integration.indexOf('type=redirect') < integration.indexOf('PUBLISHED'));
@@ -477,19 +476,19 @@ jp_ipoe_run_helper() {
 }
 jp_ipoe_ce_address_state() { echo "$STATE"; }
 STATE=dadfailed
-proto_map_setup wan6mape wan6mape && fail accepted-duplicate
+proto_jpipoe_setup wan6mape wan6mape && fail accepted-duplicate
 [ "$INSTALLED/$REMOVED/$DOWN" = "wan6mape/wan6mape/wan6mape_" ] || fail missing-cleanup
 [ "$ERROR/$BLOCKED" = "wan6mape:CE_DAD_FAILED/wan6mape" ] || fail missing-error
 [ -z "$PUBLISHED" ] && [ ! -e "$TEST_TMP/map-wan6mape.rules" ] || fail leaked-state
 
 STATE=tentative; JP_IPOE_CE_DAD_WAIT=1
 ERROR=; BLOCKED=; DOWN=; REMOVED=
-proto_map_setup wan6mape wan6mape || fail timeout-rejected
+proto_jpipoe_setup wan6mape wan6mape || fail timeout-rejected
 [ "$PUBLISHED" = 1 ] && [ -z "$ERROR$BLOCKED$DOWN$REMOVED" ] || fail timeout-cleanup
 
 PUBLISHED=
 ucode() { return 1; }
-proto_map_setup wan6mape wan6mape && fail published-after-listener-failure
+proto_jpipoe_setup wan6mape wan6mape && fail published-after-listener-failure
 [ "$ERROR/$BLOCKED" = "wan6mape:CE_DAD_LISTENER_FAILED/wan6mape" ] || fail listener-error
 [ "$REMOVED/$DOWN" = "wan6mape/wan6mape_" ] && [ -z "$PUBLISHED" ] || fail listener-cleanup
 REMOVED=; DOWN=
@@ -497,42 +496,22 @@ REMOVED=; DOWN=
 STATE=dadfailed; PUBLISHED=; INSTALLED=
 ubus() { return 1; }
 mapcalc() { echo 'RULE_BMR=1 RULE_COUNT=1 RULE_1_IPV4ADDR=203.0.113.1 RULE_1_IPV6ADDR=2001:db8::1 RULE_1_BR=2001:db8::2 RULE_1_PD6IFACE=wan6 RULE_1_PORTSETS=""'; }
-proto_map_setup wan6mape wan6mape && fail accepted-duplicate-no-ports
+proto_jpipoe_setup wan6mape wan6mape && fail accepted-duplicate-no-ports
 [ -z "$INSTALLED$REMOVED$DOWN$PUBLISHED" ] || fail foreign-cleanup
 [ "$ERROR" = "wan6mape:CE_DAD_FAILED" ] || fail missing-full-map-error
 exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   run('MAP teardown skips only a confirmed missing CE alias', `
-json_get_vars() { maptype=map-e; }
 ubus() { [ "$*" = '-S list network.interface.test_' ] || return 1; return "$STATUS"; }
 ifdown() { DOWN="$1"; }
 jp_ipoe_run_helper() { CLEAN="$*"; }
 for STATUS in 4 0 1; do
  DOWN=; CLEAN=
- proto_map_teardown test
+ proto_jpipoe_teardown test
  [ "$CLEAN" = 'teardown test' ] || fail missing-snat-cleanup
  if [ "$STATUS" = 4 ]; then [ -z "$DOWN" ] || fail missing-alias; else [ "$DOWN" = test_ ] || fail skipped-cleanup; fi
 done
-`, nft + '\nINCLUDE_ONLY=1\n' + protocol);
-
-  run('MAP handler drops only its own stock portset includes on setup and teardown', protocolMocks + `
-jp_ipoe_run_helper() { :; }
-proto_send_update() { :; }
-P="$TEST_TMP/map-portsets"
-own='map-wan6mape.nft map-wan6mape.nft.tmp chains/map-wan6mape.nft chains/map-wan6mape.nft.tmp'
-stock() { mkdir -p "$P/chains"; for f in $own map-other.nft chains/map-other.nft; do : > "$P/$f"; done; }
-stock_gone() {
- for f in $own; do [ ! -e "$P/$f" ] || fail "stale $f after $1"; done
- [ -e "$P/map-other.nft" ] && [ -e "$P/chains/map-other.nft" ] || fail "foreign portsets removed by $1"
-}
-stock
-proto_map_setup wan6mape wan6mape >/dev/null || fail setup
-stock_gone setup
-stock; ubus() { return 4; }
-proto_map_teardown wan6mape
-stock_gone teardown
-exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
   run('MAP-E setup switches mtkhnat to MAP-E mode before publishing; a failed switch only warns', protocolMocks + `
@@ -549,15 +528,14 @@ ubus() {
 T="$TEST_TMP/hnat/mape_toggle"
 mkdir -p "$TEST_TMP/hnat"; echo 0 > "$T"
 proto_send_update() { [ "$(cat "$T")" = 1 ] || fail published-before-hnat-switch; PUBLISHED=1; }
-proto_map_setup wan6mape wan6mape >/dev/null || fail setup
+proto_jpipoe_setup wan6mape wan6mape >/dev/null || fail setup
 [ "$PUBLISHED" = 1 ] || fail not-published
 [ -f "$JP_IPOE_HNAT_OWNED" ] || fail missing-owner
 proto_send_update() { PUBLISHED=1; }
-DUMP='{"interface":[{"interface":"other","proto":"map","up":true,"pending":false}]}'
-echo 'rule=type=map-e,ipv6prefix=240b:10::' > "$TEST_TMP/map-other.rules"
-proto_map_teardown wan6mape || fail first-teardown
+DUMP='{"interface":[{"interface":"other","proto":"jpipoe","up":true,"pending":false}]}'
+proto_jpipoe_teardown wan6mape || fail first-teardown
 [ "$(cat "$T")" = 1 ] && [ -f "$JP_IPOE_HNAT_OWNED" ] || fail disrupted-other-map
-proto_map_teardown other || fail last-teardown
+proto_jpipoe_teardown other || fail last-teardown
 [ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail last-map-did-not-restore
 DUMP='{"interface":[]}'
 jp_ipoe_hnat_enable other wan6
@@ -576,13 +554,10 @@ jp_ipoe_hnat_enable wan6mape wan6
 DUMP='{}'
 jp_ipoe_hnat_release
 [ "$(cat "$T")" = 1 ] && [ -f "$JP_IPOE_HNAT_OWNED" ] || fail reset-on-unknown-state
-DUMP='{"interface":[{"interface":"other","proto":"map","up":false,"pending":true}]}'
+DUMP='{"interface":[{"interface":"other","proto":"jpipoe","up":false,"pending":true}]}'
 jp_ipoe_hnat_release
 [ "$(cat "$T")" = 1 ] || fail reset-while-pending
-echo 'rule=type=lw4o6,ipv6prefix=240b:10::' > "$TEST_TMP/map-other.rules"
-jp_ipoe_hnat_release
-[ "$(cat "$T")" = 1 ] || fail pending-relied-on-previous-rule
-DUMP='{"interface":[{"interface":"other","proto":"map","up":true,"pending":false}]}'
+DUMP='{"interface":[]}'
 rm "$T"; mkdir "$T"
 jp_ipoe_hnat_release
 [ -f "$JP_IPOE_HNAT_OWNED" ] || fail lost-owner-on-reset-failure
@@ -591,20 +566,22 @@ jp_ipoe_hnat_release
 [ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail ignored-retry
 DUMP='{"interface":[]}'
 rm -f "$T"; PUBLISHED=
-proto_map_setup wan6mape wan6mape >/dev/null || fail setup-without-hnat
+proto_jpipoe_setup wan6mape wan6mape >/dev/null || fail setup-without-hnat
 [ "$PUBLISHED" = 1 ] && [ ! -e "$T" ] || fail created-hnat-switch
 mkdir "$T"; PUBLISHED=
-proto_map_setup wan6mape wan6mape >/dev/null 2>"$TEST_TMP/hnat-warn" || fail hnat-failure-fatal
+proto_jpipoe_setup wan6mape wan6mape >/dev/null 2>"$TEST_TMP/hnat-warn" || fail hnat-failure-fatal
 [ "$PUBLISHED" = 1 ] || fail hnat-failure-blocked-publish
 warn="$(cat "$TEST_TMP/hnat-warn")"
 case "$warn" in *'Cannot switch MediaTek HNAT'*) ;; *) fail "silent hnat failure: $warn";; esac
 [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail claimed-failed-switch
-rmdir "$T"; echo 0 > "$T"; PUBLISHED=
-json_get_vars() { local v; for v in "$@"; do case "$v" in
- maptype) export "$v=lw4o6";; tunlink) export "$v=wan6";; *) export "$v=";; esac; done; }
-proto_map_setup wan6mape wan6mape >/dev/null || fail lw4o6-setup
-[ "$PUBLISHED" = 1 ] || fail lw4o6-not-published
-[ "$(cat "$T")" = 0 ] || fail switched-hnat-for-lw4o6
+rmdir "$T"; echo 1 > "$T"; : > "$JP_IPOE_HNAT_OWNED"
+# Another jpipoe tunnel keeps MAP-E mode; DS-Lite does not.
+DUMP='{"interface":[{"interface":"second","proto":"jpipoe","up":true,"pending":false}]}'
+jp_ipoe_hnat_release wan6mape
+[ "$(cat "$T")" = 1 ] && [ -f "$JP_IPOE_HNAT_OWNED" ] || fail disrupted-jpipoe-peer
+DUMP='{"interface":[{"interface":"ds","proto":"dslite","up":true,"pending":false}]}'
+jp_ipoe_hnat_release wan6mape
+[ "$(cat "$T")" = 0 ] && [ ! -e "$JP_IPOE_HNAT_OWNED" ] || fail kept-mode-for-dslite
 exit 0
 `, nft + '\nINCLUDE_ONLY=1\n' + protocol);
 
@@ -711,7 +688,7 @@ exit 0
 
   const cliMocks = command + `
 uci() { printf '%s\\n' "$*" >> "$TEST_TMP/uci-log"; [ "$1" != add ] || echo created;
- case "$*" in '-q get network.wan6mape.proto') echo map;; '-q get network.wan6mape.maptype') echo map-e;; esac; return 0; }
+ case "$*" in '-q get network.wan6mape.proto') echo jpipoe;; esac; return 0; }
 jp_forward_runtime() { JP_PUBLIC=203.0.113.1; JP_RANGES='1000-1005'; JP_LINK=map-wan6mape; }
 jp_forward_busy() { JP_FORWARD_BUSY='tcp 1004'; }
 jp_forward_refresh_snat() { echo snat >> "$TEST_TMP/uci-log"; }
@@ -930,25 +907,7 @@ done
 `, command);
 
   const setup = stripSources(read('root/usr/sbin/jp-ipoe-setup')).split('# Entry point')[0]
-    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd')
-    .replaceAll('/var/run/map-portsets', tmp + '/map-portsets');
-  run('unchanged probe rejects stock SNAT includes for this MAP device only', `
-validate_config() { :; }; cmp() { :; }
-# Reach the next probe only if the stock file guard passed.
-uci() { touch "$TEST_TMP/probed-uci"; return 1; }
-P="$TEST_TMP/map-portsets"; mkdir -p "$P/chains"
-: > "$P/map-other.nft"
-configuration_is_current
-[ -e "$TEST_TMP/probed-uci" ] || fail rejected-foreign
-rm "$TEST_TMP/probed-uci"
-for f in "$P/map-wan6mape.nft" "$P/chains/map-wan6mape.nft"; do
- : > "$f"
- configuration_is_current && fail stale-stock
- [ ! -e "$TEST_TMP/probed-uci" ] || fail "ignored $f"
- rm "$f"
-done
-exit 0
-`, setup);
+    .replaceAll('/var/run/jp-ipoe-netifd', tmp + '/jp-ipoe-netifd');
   run('event wakeups recheck WAN6, MAP errors and DAD; polling uses only the remaining budget', `
 sleep() { SLEPT=$((SLEPT + $1)); }
 jp_ipoe_wait_event() {
@@ -1026,7 +985,7 @@ rm -f "$NETIFD_STATE"
 
   run('network restart: restore only a verified, idle MAP on a new netifd instance, once', `
 INSTANCE=123:34; UP=0; WAIT=0; ENABLED=1; PROFILE=1; OWNED=1; AUTO_START=0; AUTO=0
-IDLE="$(printf 'map\\nfalse\\nfalse\\nfalse')"; STATE="$IDLE"
+IDLE="$(printf 'jpipoe\\nfalse\\nfalse\\nfalse')"; STATE="$IDLE"
 netifd_instance() { echo "$INSTANCE"; }
 jp_ipoe_config_load() { JP_IPOE_ENABLED="$ENABLED"; WAN6_IFACE=access6; MAPE_IFACE=ip4map; }
 validate_config() { [ "$OWNED" = 1 ]; }
@@ -1070,7 +1029,7 @@ OWNED=0; cmd_resume_mape access6; OWNED=1
 AUTO_START=1; cmd_resume_mape access6; AUTO_START=0
 CHANGES=pending; cmd_resume_mape access6; CHANGES=
 ERROR=CE_DAD_FAILED; cmd_resume_mape access6; ERROR=
-for STATE in '' "$(printf 'map\\ntrue\\nfalse\\nfalse')" "$(printf 'map\\nfalse\\ntrue\\nfalse')" "$(printf 'map\\nfalse\\nfalse\\ntrue')"; do cmd_resume_mape access6; done
+for STATE in '' "$(printf 'jpipoe\\ntrue\\nfalse\\nfalse')" "$(printf 'jpipoe\\nfalse\\ntrue\\nfalse')" "$(printf 'jpipoe\\nfalse\\nfalse\\ntrue')"; do cmd_resume_mape access6; done
 STATE="$IDLE"
 STALE=1; cmd_resume_mape access6 && fail stale-prefix; STALE=0
 [ "$UP/$WAIT" = 0/0 ] || fail early-recovery
@@ -1131,8 +1090,8 @@ NETIFD_STATE="$TEST_TMP/renumber"
 WAN6_RECOVERY_WAIT_TIMEOUT=2
 INSTANCE=123:12
 LIVE=240b:10:30:0::/64; SAVED=240b:10:20:0::/64
-UP_STATE="$(printf 'map\\ntrue\\nfalse\\ntrue')"
-IDLE="$(printf 'map\\nfalse\\nfalse\\nfalse')"
+UP_STATE="$(printf 'jpipoe\\ntrue\\nfalse\\ntrue')"
+IDLE="$(printf 'jpipoe\\nfalse\\nfalse\\nfalse')"
 STATE="$UP_STATE"; MODE=1; ORDER=''
 netifd_instance() { echo "$INSTANCE"; }
 jp_ipoe_config_load() { JP_IPOE_ENABLED=1; WAN6_IFACE=access6; MAPE_IFACE=ip4map; AUTO="$MODE"; }
@@ -1142,7 +1101,6 @@ uci() {
   'changes '*) echo "$PENDING";;
   '-q get network.ip4map.auto') echo 0;;
   '-q get network.access6.ip6prefix') echo "$SAVED";;
-  '-q get network.ip4map.rule'|'-q get network.ip4map.psid') return 1;;
   *) fail "unscoped change: $*";;
  esac
 }
@@ -1362,7 +1320,7 @@ fw4() { return 1; }
 uci() { return 0; }
 odhcpd_mock() { return 1; }
 configure_dhcpv6_relay access6 1 && fail ignored-odhcpd
-validate_config() { :; }; apply_map_protocol() { :; }
+validate_config() { :; }; ensure_jpipoe_protocol() { :; }
 apply_network_config() { :; }; apply_firewall_config() { :; }; apply_dhcp_config() { :; }
 rollback_failed_start() { ROLLED_BACK=1; }
 run_start_pipeline && fail ignored-bringup
@@ -1396,17 +1354,17 @@ uci() {
  export "$name=$value"
 }
 validate_config() { validate_interface_roles; }
-apply_map_protocol() { :; }
+ensure_jpipoe_protocol() { :; }
 apply_network_config() { setup_mape ip4map access6 2001:db8::1 1; }
 apply_firewall_config() { :; }; apply_dhcp_config() { :; }; bringup_mape() { :; }
 stop_managed_interfaces() { :; }; remove_firewall_network() { :; }; remove_managed_wan6_state() { :; }
-for FAIL_KEY in network.ip4map.proto network.ip4map.maptype network.ip4map.tunlink; do
+for FAIL_KEY in network.ip4map.proto network.ip4map.peeraddr network.ip4map.tunlink; do
  DB_network_ip4map_TYPE=''; DB_network_ip4map_proto=''; DB_network_ip4map_tunlink=''
  JP_IPOE_CREATED_MAPE=''
  run_start_pipeline && fail ignored-write
  [ -z "$DB_network_ip4map_TYPE" ] || fail leftover-partial-section
  run_start_pipeline || fail retry
- [ "$DB_network_ip4map_tunlink" = access6 ] || fail incomplete-retry
+ [ "$DB_network_ip4map_proto/$DB_network_ip4map_tunlink" = jpipoe/access6 ] || fail incomplete-retry
 done
 JP_IPOE_ENABLED=1
 setup_mape ip4map access6 2001:db8::1 1 || fail boot-enabled
@@ -1436,7 +1394,7 @@ exit 0
 uci() { printf '%s\\n' "$*" >> "$TEST_TMP/dhcp-log"; }
 odhcpd_mock() { [ "$1" = restart ] || fail service-action; }
 validate_config() { :; }
-apply_map_protocol() { :; }
+ensure_jpipoe_protocol() { :; }
 apply_network_config() { :; }
 apply_firewall_config() { :; }
 bringup_mape() { BROUGHT_UP=1; }
@@ -1538,6 +1496,7 @@ recover_wan6_after_pppoe_conflict() { ORDER="$ORDER recovery"; return 1; }
 ifup() { ORDER="$ORDER ifup"; [ "$STALE" = 1 ] || INSTALLED="$DB_network_access6_ip6prefix"; }
 get_ipv6_prefix() { echo 2001:db8:20:0::/64; }
 cmd_start() { [ "$1" = force ] || fail not-forced; prepare_wan6; }
+ensure_jpipoe_protocol() { :; }
 ORDER=''
 cmd_boot || fail same-prefix
 [ "$ORDER" = ' stop pppoe restart wait' ] || fail "extra restart:$ORDER"
@@ -1627,7 +1586,7 @@ exit 0
 `, setup + customZones + wan6Uci);
 
   run('configured WAN6 survives later startup failure and stop; boot creates a missing WAN6', `
-apply_map_protocol() { :; }
+ensure_jpipoe_protocol() { :; }
 apply_network_config() { setup_wan6 "$WAN_DEVICE" "$WAN6_IFACE"; }
 apply_firewall_config() { return 1; }
 ifdown() { [ "$1" = ip4map ] || fail stopped-wan6; }
@@ -1642,13 +1601,18 @@ find_wan_pppoe_sections() { echo wan; }
 stop_pppoe_fallback_interfaces() { ORDER="\${ORDER}pppoe "; }
 restart_wan6_interface() { ORDER="\${ORDER}restart "; }
 cmd_start() { [ "$1" = force ] || fail non-forced-boot; ORDER="\${ORDER}start"; setup_wan6 "$WAN_DEVICE" "$WAN6_IFACE"; }
+# A network restart for the protocol handler must not revive stopped PPPoE.
+ensure_jpipoe_protocol() { ORDER="\${ORDER}proto "; [ "$PROTO_FAIL" != 1 ]; }
 DB_network_access6_TYPE=''; ORDER=''
 cmd_boot || fail boot-missing
-[ "$ORDER" = 'pppoe start' ] || fail "missing boot order $ORDER"
+[ "$ORDER" = 'proto pppoe start' ] || fail "missing boot order $ORDER"
 [ "$(uci get network.access6.proto)" = dhcpv6 ] || fail boot-did-not-create
 ORDER=''
 cmd_boot || fail boot-existing
-[ "$ORDER" = 'pppoe restart start' ] || fail "existing boot order $ORDER"
+[ "$ORDER" = 'proto pppoe restart start' ] || fail "existing boot order $ORDER"
+ORDER=''; PROTO_FAIL=1
+cmd_boot && fail ignored-protocol-failure
+[ "$ORDER" = 'proto ' ] || fail "boot continued without protocol: $ORDER"
 `, setup + customZones + wan6Uci);
 
   run('zone lookup: membership before names, explicit fallback, no guessing on ambiguity', `
@@ -1679,7 +1643,7 @@ setup_firewall access6 ip4map || fail setup
 
   run('ownership preflight: ambiguous WAN/MAP or foreign MAP zone rejects setup before writes', `
 uci() { [ "$*" = '-q get network.access6' ] || fail "unexpected UCI $*"; echo interface; }
-apply_map_protocol() { fail installer-before-validation; }
+ensure_jpipoe_protocol() { fail protocol-restart-before-validation; }
 for scenario in wan_ambiguous map_ambiguous map_foreign; do
  DB_firewall_wan_network=wan
  DB_firewall_uplink_network=access6
@@ -1752,8 +1716,8 @@ exit 0
 uci() { [ "$1 $2" = '-q get' ] || fail "unexpected write $*"; echo interface; }
 ifdown() { fail unexpected-ifdown; }
 ifup() { fail unexpected-ifup; }
-apply_map_protocol() { fail installer-before-validation; }
-for scenario in lan_wan6 pppoe_wan6 map_wan map_lan foreign_map wrong_type same bad_name; do
+ensure_jpipoe_protocol() { fail protocol-restart-before-validation; }
+for scenario in lan_wan6 pppoe_wan6 map_wan map_lan stock_map foreign_jpipoe wrong_type same bad_name; do
  DB_jp_ipoe_config_wan6_iface=access6; DB_jp_ipoe_config_mape_iface=ip4map
  DB_network_access6_proto=dhcpv6; DB_network_ip4map_TYPE=''
  case "$scenario" in
@@ -1761,7 +1725,8 @@ for scenario in lan_wan6 pppoe_wan6 map_wan map_lan foreign_map wrong_type same 
   pppoe_wan6) DB_network_access6_proto=pppoe;;
   map_wan) DB_jp_ipoe_config_mape_iface=wan;;
   map_lan) DB_jp_ipoe_config_mape_iface=lan;;
-  foreign_map) DB_network_ip4map_TYPE=interface; DB_network_ip4map_proto=map; DB_network_ip4map_maptype=map-e; DB_network_ip4map_tunlink=other6;;
+  stock_map) DB_network_ip4map_TYPE=interface; DB_network_ip4map_proto=map; DB_network_ip4map_tunlink=access6;;
+  foreign_jpipoe) DB_network_ip4map_TYPE=interface; DB_network_ip4map_proto=jpipoe; DB_network_ip4map_tunlink=other6;;
   wrong_type) DB_network_ip4map_TYPE=device;;
   same) DB_jp_ipoe_config_mape_iface=access6;;
   bad_name) DB_jp_ipoe_config_mape_iface='@interface[0]';;
@@ -1780,16 +1745,19 @@ DB_network_lan_proto=static
 
   run('interface roles: reuse only matching MAP-E; absent WAN6 can be created or stopped', `
 DB_network_ip4map_TYPE=interface
-DB_network_ip4map_proto=map
-DB_network_ip4map_maptype=map-e
+DB_network_ip4map_proto=jpipoe
 DB_network_ip4map_tunlink=access6
-validate_interface_roles || fail matching-map
-for field in proto maptype tunlink; do
+validate_interface_roles || fail matching-jpipoe
+for field in proto tunlink; do
  eval "saved=\\\"\\\${DB_network_ip4map_$field}\\\""
  eval "DB_network_ip4map_$field=''"
  validate_interface_roles && fail "accepted empty $field"
  eval "DB_network_ip4map_$field=\\\"$saved\\\""
 done
+# Never take over a section on the stock map protocol.
+DB_network_ip4map_proto=map
+validate_interface_roles && fail took-over-stock-map
+DB_network_ip4map_proto=jpipoe
 DB_network_ip4map_TYPE=''
 validate_interface_roles || fail new-map
 DB_network_access6_TYPE=''
@@ -1802,7 +1770,7 @@ exit 0
 
   run('Apply comparisons: changed/absent options are not confused with a saved fingerprint', `
 uci() { [ "$1 $2" = '-q get' ] || fail mutation; case "$3" in
- network.test.mtu) echo 1460;; network.test.proto) echo map;; *) return 1;; esac; }
+ network.test.mtu) echo 1460;; network.test.proto) echo jpipoe;; *) return 1;; esac; }
 option_matches network.test.mtu 1460 || fail matching
 option_matches network.test.mtu 1500 && fail changed
 option_matches network.test.proto dhcpv6 && fail wrong-protocol
@@ -2449,8 +2417,8 @@ jp_forward6_installed jp_ipoe6_saved; [ "$?" = 2 ] || fail unknown
 
   for (const p of ['root/usr/share/jp-ipoe/forward.sh', 'root/usr/share/jp-ipoe/config.sh',
     'root/usr/libexec/jp-ipoe-forward', 'root/usr/libexec/jp-ipoe-map-nft', 'root/usr/libexec/jp-ipoe-info',
-    'root/usr/share/jp-ipoe/map.sh', 'root/usr/sbin/jp-ipoe-setup', 'root/etc/init.d/jp_ipoe',
-    'root/etc/hotplug.d/iface/95-jp-ipoe', 'root/usr/libexec/jp-ipoe-install-map']) {
+    'root/lib/netifd/proto/jpipoe.sh', 'root/usr/sbin/jp-ipoe-setup', 'root/etc/init.d/jp_ipoe',
+    'root/etc/hotplug.d/iface/95-jp-ipoe']) {
     const r = cp.spawnSync('sh', ['-n', p], { cwd: root, encoding: 'utf8' });
     assert.equal(r.status, 0, p + '\n' + r.stderr);
   }
@@ -2505,15 +2473,10 @@ start() { start_service "$@"; }
   fs.writeFileSync(path.join(tmp, 'prerm.sh'), prerm, { mode: 0o755 });
   // Real uninstall action and hook, redirecting only device paths. The dump
   // remains up=false while teardown is delayed, as netifd's IFS_TEARDOWN does.
-  const livePrerm = prerm
-    .replace('/usr/sbin/jp-ipoe-setup', 'setup_hook')
-    .replace('${IPKG_INSTROOT:-}/usr/libexec/jp-ipoe-install-map', tmp + '/restore-mock');
-  fs.writeFileSync(tmp + '/restore-mock', '#!/bin/sh\necho restore >> "$TEST_TMP/remove-order"\nexit "${RESTORE_RC:-0}"\n');
-  const uninstallSetup = setup
-    .replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'snat_cleanup_mock teardown')
-    .replaceAll('sh /usr/libexec/jp-ipoe-install-map', 'restore_mock');
+  const livePrerm = prerm.replace('/usr/sbin/jp-ipoe-setup', 'setup_hook');
+  const uninstallSetup = setup.replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'snat_cleanup_mock teardown');
   const initForUninstall = read('root/etc/init.d/jp_ipoe').replaceAll('/usr/sbin/jp-ipoe-setup', 'setup_hook');
-  run('live prerm: async teardown barrier, masked init errors, SNAT proof, fallback restoration and isolation', `
+  run('live prerm: async teardown barrier, masked init errors, SNAT proof and image-root isolation', `
 LOCK_DIR="$TEST_TMP/uninstall-lock"; LOCK_WAIT_TIMEOUT=0; UNINSTALL_WAIT_TIMEOUT=2
 cmd_stop() { echo stop >> "$TEST_TMP/remove-order"; MAPE_IFACE=ip4map; return "$STOP_RC"; }
 setup_hook() { case "$1" in stop) cmd_stop;; uninstall) run_locked cmd_uninstall;; *) fail wrong-action;; esac; }
@@ -2553,14 +2516,9 @@ nft() {
  [ "$NFT_FAIL" = 0 ] || return 1
  command cat "$TEST_TMP/remove-tables"
 }
-restore_mock() {
- [ -f "$LOCK_DIR/pid" ] || fail unlocked-restore
- sh "$TEST_TMP/restore-mock" "$@"
-}
-for scenario in delayed absent stop_fail timeout bad_dump dump_fail parser_fail remove_fail cleanup_fail nft_fail restore_fail lock_fail; do
- STOP_RC=0; STUCK=0; DUMP_FAIL=0; REMOVE_FAIL=0; CLEAN_FAIL=0; NFT_FAIL=0; RESTORE_RC=0; TICKS=0; MOCK_JSON_FAIL=''
+for scenario in delayed absent stop_fail timeout bad_dump dump_fail parser_fail remove_fail cleanup_fail nft_fail lock_fail; do
+ STOP_RC=0; STUCK=0; DUMP_FAIL=0; REMOVE_FAIL=0; CLEAN_FAIL=0; NFT_FAIL=0; TICKS=0; MOCK_JSON_FAIL=''
  initscript=/etc/init.d/jp_ipoe
- export RESTORE_RC
  : > "$TEST_TMP/remove-order"
  echo '{"interface":[{"interface":"ip4map","up":false}]}' > "$TEST_TMP/remove-dump"
  printf '%s\\n' 'table inet jpipoe_ip4map' 'table inet jpipoe_foreign' > "$TEST_TMP/remove-tables"
@@ -2576,24 +2534,22 @@ for scenario in delayed absent stop_fail timeout bad_dump dump_fail parser_fail 
   remove_fail) REMOVE_FAIL=1;;
   cleanup_fail) CLEAN_FAIL=1;;
   nft_fail) NFT_FAIL=1;;
-  restore_fail) RESTORE_RC=1;;
   lock_fail) mkdir "$LOCK_DIR"; echo $$ > "$LOCK_DIR/pid";;
  esac
  ( ${livePrerm} ) 2> "$TEST_TMP/remove-error"; rc=$?
  order="$(tr '\\n' ' ' < "$TEST_TMP/remove-order")"
  case "$scenario" in
-  delayed) [ "$rc" = 0 ] && [ "$order" = 'stop remove tick tick teardown cleanup restore ' ] || fail "async rc=$rc order=$order: $(command cat "$TEST_TMP/remove-error")";;
-  absent) [ "$rc" = 0 ] && [ "$order" = 'stop cleanup restore ' ] || fail "absent order $order";;
+  delayed) [ "$rc" = 0 ] && [ "$order" = 'stop remove tick tick teardown cleanup ' ] || fail "async rc=$rc order=$order: $(command cat "$TEST_TMP/remove-error")";;
+  absent) [ "$rc" = 0 ] && [ "$order" = 'stop cleanup ' ] || fail "absent order $order";;
   *) [ "$rc" != 0 ] || fail "ignored $scenario"
-   grep -q '^ERROR: JP IPoE uninstall cleanup failed; partial' "$TEST_TMP/remove-error" || fail missing-partial-error
-   grep -q '^restore$' "$TEST_TMP/remove-order" || fail "no fallback restore $scenario";;
+   grep -q '^ERROR: JP IPoE uninstall cleanup failed; partial' "$TEST_TMP/remove-error" || fail missing-partial-error;;
  esac
  case "$scenario" in
   stop_fail|lock_fail) grep -Eq '^(remove|cleanup)$' "$TEST_TMP/remove-order" && fail cleanup-without-guarded-stop;;
   *) grep -q '^cleanup$' "$TEST_TMP/remove-order" || fail missing-best-effort-cleanup;;
  esac
  if [ "$scenario" = timeout ]; then
-  [ "$order" = 'stop remove tick tick cleanup restore restore ' ] || fail timeout-order
+  [ "$order" = 'stop remove tick tick cleanup ' ] || fail timeout-order
   grep -q '^ERROR: MAP-E teardown did not finish' "$TEST_TMP/remove-error" || fail timeout-not-reported
  fi
  if [ "$scenario" != cleanup_fail ] && [ "$scenario" != stop_fail ] && [ "$scenario" != lock_fail ]; then
@@ -2602,103 +2558,119 @@ for scenario in delayed absent stop_fail timeout bad_dump dump_fail parser_fail 
  grep -q '^table inet jpipoe_foreign$' "$TEST_TMP/remove-tables" || fail foreign-table-changed
  if [ "$scenario" = lock_fail ]; then rm -rf "$LOCK_DIR"; else [ ! -d "$LOCK_DIR" ] || fail leaked-lock; fi
 done
-RESTORE_RC=0
 : > "$TEST_TMP/remove-order"
 (
  IPKG_INSTROOT=/image-root
  ${livePrerm}
 ) || fail image
-[ "$(tr '\\n' ' ' < "$TEST_TMP/remove-order")" = 'restore ' ] || fail image-stopped-host
+[ ! -s "$TEST_TMP/remove-order" ] || fail image-stopped-host
 `, uninstallSetup + '\n' + initForUninstall);
 
-  run('package hooks: install creates backup, postinst upgrade updates handler, failure propagates', `
-MDIR="$TEST_TMP/pkg_test1"
-mkdir -p "$MDIR/lib/netifd/proto" "$MDIR/usr/share/jp-ipoe" "$MDIR/usr/libexec" "$MDIR/bin"
-cp root/usr/libexec/jp-ipoe-install-map "$MDIR/usr/libexec/"
-cp "$MDIR/usr/libexec/"
-cp root/usr/share/jp-ipoe/map.sh "$MDIR/usr/share/jp-ipoe/"
-printf '#!/bin/sh\\n# stock original\\n' > "$MDIR/lib/netifd/proto/map.sh"
-chmod +x "$MDIR/lib/netifd/proto/map.sh"
-
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/postinst.sh" || fail install
-grep -q "JP_IPOE_PATCH_VERSION=" "$MDIR/lib/netifd/proto/map.sh" || fail install_patch
-grep -q "stock original" "$MDIR/lib/netifd/proto/map.sh.orig" || fail install_backup
-
-printf '#!/bin/sh\\nJP_IPOE_PATCH_VERSION=9999.01\\n' > "$MDIR/usr/share/jp-ipoe/map.sh"
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/postinst.sh" || fail upgrade_postinst
-grep -q "JP_IPOE_PATCH_VERSION=9999.01" "$MDIR/lib/netifd/proto/map.sh" || fail upgrade_new_version
-grep -q "stock original" "$MDIR/lib/netifd/proto/map.sh.orig" || fail upgrade_orig_lost
-
-printf '#!/bin/sh\\nexit 1\\n' > "$MDIR/bin/cp"
-chmod +x "$MDIR/bin/cp"
-BIN_DIR="$(cd "$MDIR/bin" && pwd)"
-PATH="$BIN_DIR:$PATH" IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" remove && fail fail_suppressed
-# apk continues purging package files even after a pre-deinstall failure.
-rm -rf "$MDIR/usr/share/jp-ipoe" "$MDIR/usr/libexec"
-[ ! -f "$MDIR/lib/netifd/proto/map.sh" ] || fail broken-handler-after-failed-hook
-[ -f "$MDIR/lib/netifd/proto/map.sh.orig" ] || fail recovery-backup-lost
-exit 0
+  assert.doesNotMatch(postinst + prerm, /map\.sh/, 'package hooks never touch the stock map.sh');
+  assert.doesNotMatch(postinst, /jp-ipoe-setup/, 'postinst leaves MAP-E to the service start');
+  const livePostinst = postinst
+    .replaceAll('/tmp/luci-', tmp + '/luci-')
+    .replace('/etc/init.d/rpcd reload', 'echo rpcd >> "$TEST_TMP/postinst-log"');
+  run('package hooks: live postinst refreshes LuCI only; an image root leaves the host alone', `
+: > "$TEST_TMP/postinst-log"
+( ${livePostinst} ) || fail live-postinst
+[ "$(tr '\\n' ' ' < "$TEST_TMP/postinst-log")" = 'rpcd ' ] || fail "live postinst log"
+: > "$TEST_TMP/postinst-log"
+IPKG_INSTROOT=/image-root sh "$TEST_TMP/postinst.sh" || fail image-postinst
+[ ! -s "$TEST_TMP/postinst-log" ] || fail image-postinst-touched-host
 `);
 
-  run('package hooks: removal restores original, removes backup, handles absent backup and foreign scripts', `
-MDIR="$TEST_TMP/pkg_test2"
-mkdir -p "$MDIR/lib/netifd/proto" "$MDIR/usr/share/jp-ipoe" "$MDIR/usr/libexec"
-cp root/usr/libexec/jp-ipoe-install-map "$MDIR/usr/libexec/"
-cp "$MDIR/usr/libexec/"
-printf '#!/bin/sh\\n# stock original\\n' > "$MDIR/lib/netifd/proto/map.sh.orig"
-printf '#!/bin/sh\\nJP_IPOE_PATCH_VERSION=2026.09.05\\n. /usr/share/jp-ipoe/forward.sh\\n' > "$MDIR/lib/netifd/proto/map.sh"
-chmod +x "$MDIR/lib/netifd/proto/map.sh"
-
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" remove || fail uninstall
-grep -q "stock original" "$MDIR/lib/netifd/proto/map.sh" || fail restore_stock
-grep -q "JP_IPOE_PATCH_VERSION=" "$MDIR/lib/netifd/proto/map.sh" && fail patch_still_present
-[ ! -f "$MDIR/lib/netifd/proto/map.sh.orig" ] || fail backup_not_deleted
-[ -x "$MDIR/lib/netifd/proto/map.sh" ] || fail restore_not_exec
-rm -rf "$MDIR/usr/share/jp-ipoe" "$MDIR/usr/libexec"
-sh "$MDIR/lib/netifd/proto/map.sh" || fail restored_broken_after_helpers_deleted
-
-mkdir -p "$MDIR/usr/libexec"
-cp root/usr/libexec/jp-ipoe-install-map "$MDIR/usr/libexec/"
-cp "$MDIR/usr/libexec/"
-printf '#!/bin/sh\\nJP_IPOE_PATCH_VERSION=2026.09.05\\n' > "$MDIR/lib/netifd/proto/map.sh"
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" remove || fail absent_backup_prerm
-[ ! -f "$MDIR/lib/netifd/proto/map.sh" ] || fail broken_handler_left
-
-printf '#!/bin/sh\\n# foreign map script\\n' > "$MDIR/lib/netifd/proto/map.sh"
-printf '#!/bin/sh\\n# stale backup\\n' > "$MDIR/lib/netifd/proto/map.sh.orig"
-IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" remove || fail foreign_prerm
-grep -q "foreign map script" "$MDIR/lib/netifd/proto/map.sh" || fail foreign_clobbered
-grep -q 'stale backup' "$MDIR/lib/netifd/proto/map.sh.orig" || fail foreign-backup-touched
-exit 0
-`);
-
-  run('package restore failures never expose partial copy and retain original backup', `
-MDIR="$TEST_TMP/pkg_failures"
-for tool in cp chmod mv; do
- rm -rf "$MDIR"
- mkdir -p "$MDIR/lib/netifd/proto" "$MDIR/usr/libexec" "$MDIR/bin"
- cp root/usr/libexec/jp-ipoe-install-map "$MDIR/usr/libexec/"
- printf '#!/bin/sh\\n# stock recovery\\n' > "$MDIR/lib/netifd/proto/map.sh.orig"
- printf '#!/bin/sh\\nJP_IPOE_PATCH_VERSION=test\\n' > "$MDIR/lib/netifd/proto/map.sh"
- if [ "$tool" = cp ]; then
-  printf '%s\\n' '#!/bin/sh' 'echo partial > "$2"' \
-   'grep -q JP_IPOE_PATCH_VERSION= "$IPKG_INSTROOT/lib/netifd/proto/map.sh" || touch "$IPKG_INSTROOT/clobbered"' \
-   'exit 1' > "$MDIR/bin/$tool"
- else
-  printf '#!/bin/sh\\nexit 1\\n' > "$MDIR/bin/$tool"
- fi
- chmod +x "$MDIR/bin/$tool"
- BIN_DIR="$(cd "$MDIR/bin" && pwd)"
- PATH="$BIN_DIR:$PATH" IPKG_INSTROOT="$MDIR" sh "$TEST_TMP/prerm.sh" remove && fail "ignored $tool"
- rm -rf "$MDIR/usr/libexec"
- [ ! -f "$MDIR/lib/netifd/proto/map.sh" ] || fail "broken target after $tool failure"
- grep -q 'stock recovery' "$MDIR/lib/netifd/proto/map.sh.orig" || fail lost-backup
- [ ! -e "$MDIR/clobbered" ] || fail partial-copy-was-visible
- for leftover in "$MDIR/lib/netifd/proto"/.jp-ipoe-map.*; do
-  [ ! -e "$leftover" ] || fail leaked-temp
- done
+  run('protocol handler: restart the network service only when netifd has not loaded jpipoe', `
+NETIFD_STATE="$TEST_TMP/proto-netifd"; PROTO_LOAD_TIMEOUT=3
+JP_IPOE_PROTO_HANDLER="$TEST_TMP/jpipoe.sh"
+HANDLERS="$TEST_TMP/proto-handlers"; LOG="$TEST_TMP/proto-log"
+ubus() {
+ [ "$*" = 'call network get_proto_handlers' ] || fail "unexpected ubus $*"
+ [ -f "$HANDLERS" ] || return 4
+ command cat "$HANDLERS"
+}
+jsonfilter() { [ "$*" = '-e @.jpipoe' ] || fail "unexpected jsonfilter $*"; grep -q '"jpipoe"' && echo '{ }'; }
+network_restart_mock() { echo restart >> "$LOG"; [ "$RESTART_RC" = 0 ] || return 1; echo "$AFTER_RESTART" > "$HANDLERS"; }
+sleep() { echo tick >> "$LOG"; [ -z "$AFTER_TICK" ] || echo "$AFTER_TICK" > "$HANDLERS"; }
+for scenario in loaded restart late never down missing restart_fail; do
+ RESTART_RC=0; AFTER_RESTART='{"map":{},"jpipoe":{}}'; AFTER_TICK=''
+ echo '{"map":{}}' > "$HANDLERS"; : > "$LOG"; : > "$JP_IPOE_PROTO_HANDLER"
+ echo 'access6 ip4map 1:2' > "$NETIFD_STATE"
+ case "$scenario" in
+  loaded) echo '{"map":{},"jpipoe":{}}' > "$HANDLERS";;
+  late) AFTER_RESTART='{"map":{}}'; AFTER_TICK='{"jpipoe":{}}';;
+  never) AFTER_RESTART='{"map":{}}';;
+  down) rm -f "$HANDLERS";;
+  missing) rm -f "$JP_IPOE_PROTO_HANDLER";;
+  restart_fail) RESTART_RC=1;;
+ esac
+ ensure_jpipoe_protocol 2> "$TEST_TMP/proto-err"; rc=$?
+ log="$(tr '\\n' ' ' < "$LOG")"
+ case "$scenario" in
+  loaded) [ "$rc/$log" = '0/' ] && [ -f "$NETIFD_STATE" ] || fail "loaded $rc/$log";;
+  restart) [ "$rc/$log" = '0/restart ' ] && [ ! -e "$NETIFD_STATE" ] || fail "restart $rc/$log";;
+  late) [ "$rc/$log" = '0/restart tick ' ] || fail "late $rc/$log";;
+  never) [ "$rc/$log" = '1/restart tick tick tick ' ] &&
+   grep -q '^ERROR: netifd did not load the jpipoe' "$TEST_TMP/proto-err" || fail "never $rc/$log";;
+  down) [ "$rc/$log" = '1/' ] && [ -f "$NETIFD_STATE" ] &&
+   grep -q '^ERROR: netifd is not responding' "$TEST_TMP/proto-err" || fail "down $rc/$log";;
+  missing) [ "$rc/$log" = '1/' ] && grep -q 'reinstall luci-app-jp-ipoe' "$TEST_TMP/proto-err" || fail "missing $rc/$log";;
+  restart_fail) [ "$rc/$log" = '1/restart ' ] &&
+   grep -q '^ERROR: Failed to restart the network service' "$TEST_TMP/proto-err" || fail "restart_fail $rc/$log";;
+ esac
 done
-`, '');
+exit 0
+`, setup.replace('/etc/init.d/network restart', 'network_restart_mock'));
+
+  run('forward runtime: only a jpipoe section counts as running', `
+MAPE_IFACE=ip4map
+uci() { [ "$*" = '-q get network.ip4map.proto' ] || fail "unexpected uci $*"; echo "$PROTO"; }
+network_flush_cache() { :; }
+network_is_up() { echo checked >> "$TEST_TMP/runtime-log"; return 1; }
+for PROTO in jpipoe map dhcpv6 ''; do
+ : > "$TEST_TMP/runtime-log"
+ jp_forward_runtime && fail "down MAP-E counted as running for $PROTO"
+ if [ "$PROTO" = jpipoe ]; then
+  [ -s "$TEST_TMP/runtime-log" ] || fail rejected-jpipoe
+ else
+  [ ! -s "$TEST_TMP/runtime-log" ] || fail "accepted $PROTO"
+ fi
+done
+exit 0
+`, command);
+
+  const protoJs = read('htdocs/luci-static/resources/protocol/jpipoe.js');
+  const protocols = {}, virtualPatterns = [], errorCodes = {};
+  new Function('network', 'form', 'L', '_', protoJs)({
+    registerPatternVirtual: re => virtualPatterns.push(re),
+    registerErrorCode: (code, message) => { errorCodes[code] = message; },
+    registerProtocol: (name, proto) => (protocols[name] = proto),
+    getIfnameOf: ifname => ifname
+  }, { DummyValue: 'DummyValue' }, { url: p => '/cgi-bin/luci/' + p }, text => text);
+  const jpProto = protocols.jpipoe;
+  assert(jpProto, 'LuCI registers the jpipoe protocol');
+  assert(virtualPatterns.some(re => re.test('map-ip4map')), 'map-<section> is a virtual tunnel device');
+  const handlerText = read('root/lib/netifd/proto/jpipoe.sh');
+  const handlerCodes = [...handlerText.matchAll(/proto_notify_error "\$cfg" "([A-Z_]+)"/g)].map(m => m[1]);
+  assert(handlerCodes.length >= 5, 'handler error codes found');
+  for (const code of handlerCodes) assert(errorCodes[code], `LuCI explains handler error ${code}`);
+  assert.equal(jpProto.getIfname.call({ _ubus: () => null, sid: 'ip4map' }), 'map-ip4map');
+  assert.equal(jpProto.getIfname.call({ _ubus: () => 'map-live', sid: 'ip4map' }), 'map-live');
+  assert(jpProto.isVirtual() && jpProto.isFloating() && jpProto.getDevices() === null);
+  assert(jpProto.containsDevice.call({ getIfname: () => 'map-ip4map' }, 'map-ip4map'));
+  const protoOptions = [];
+  jpProto.renderFormOptions({ taboption: (tab, type, name, title) => {
+    const o = { tab, type, name, title };
+    protoOptions.push(o);
+    return o;
+  } });
+  assert.equal(protoOptions.length, 1);
+  assert.equal(protoOptions[0].type, 'DummyValue', 'Network > Interfaces offers no editable MAP-E options');
+  assert.equal(protoOptions[0].href, '/cgi-bin/luci/admin/network/jp_ipoe');
+  assert.match(handlerText, /^\tadd_protocol jpipoe$/m);
+  assert.match(handlerText, /^proto_jpipoe_setup\(\) \{$/m);
+  assert.match(read('root/usr/sbin/jp-ipoe-setup'), /^JP_IPOE_PROTO="jpipoe"$/m);
+  console.log('PASS LuCI jpipoe protocol view, error codes and protocol name');
 
   const js = read('htdocs/luci-static/resources/view/jp_ipoe/config.js');
   const wan6Field = js.match(/o = s\.option\(widgets.NetworkSelect, 'wan6_iface',[\s\S]*?(?=\n\n)/);
@@ -3427,8 +3399,7 @@ grep -q '^ERROR: Kernel SNAT policy for map-wan6mape remains' "$TEST_TMP/uninst-
 CTL_POL=0 PATH="$CTL_DIR2:$PATH" cmd_uninstall || fail clean-kmod-uninstall
 exit 0
 `, setup
-  .replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'true')
-  .replaceAll('sh /usr/libexec/jp-ipoe-install-map', 'true') + `
+  .replace('sh /usr/libexec/jp-ipoe-map-nft teardown', 'true') + `
 DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
 `);
 
@@ -3546,7 +3517,8 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
     .map(m => [JSON.parse(m[1]), JSON.parse(m[2])]));
   // The extractor below only sees single-quoted literals and one-line entries,
   // so refuse every other form instead of silently skipping it.
-  assert.equal((js.match(/\b_\(/g) || []).length, (js.match(/\b_\(\s*'(?:[^'\\]|\\.)*'\s*\)/g) || []).length,
+  const uiJs = js + '\n' + protoJs;
+  assert.equal((uiJs.match(/\b_\(/g) || []).length, (uiJs.match(/\b_\(\s*'(?:[^'\\]|\\.)*'\s*\)/g) || []).length,
     'every _() call takes one single-quoted literal');
   const poEntriesChecked = (text, file) => {
     const entries = poEntries(text);
@@ -3554,7 +3526,7 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
     return entries;
   };
   const potEntries = poEntriesChecked(potText, 'pot');
-  const uiMsgids = [...new Set([...js.matchAll(/\b_\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g)].map(m => m[1].replace(/\\(.)/g, '$1')))];
+  const uiMsgids = [...new Set([...uiJs.matchAll(/\b_\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g)].map(m => m[1].replace(/\\(.)/g, '$1')))];
   const markup = text => (text.match(/%[sd]|<[^>]+>/g) || []).join(' ');
   for (const lang of ['zh_Hans', 'ja']) {
     const po = poEntriesChecked(read(`po/${lang}/jp_ipoe.po`), lang);

@@ -49,15 +49,17 @@ and `mape-snat-ctl` from
 same image. It is newer and less field-tested than the default nftables backend;
 its README lists what has been tested.
 
-The app replaces OpenWrt's MAP protocol handler with a patched copy, and puts
-the original back when it is removed. To build with the SDK instead, see the
-[development guide](docs/development.md#build-packages).
+The app brings its own netifd protocol, `jpipoe`, and leaves OpenWrt's MAP
+protocol handler untouched. To build with the SDK
+instead, see the [development guide](docs/development.md#build-packages).
 
 ## Quick start
 
 > **Back up your configuration and keep a LAN connection to the router.**
 > Applying changes the WAN6, LAN IPv6, firewall and PPPoE settings and can
-> interrupt IPv4 and IPv6 for a few minutes.
+> interrupt IPv4 and IPv6 for a few minutes. After the package is installed on
+> a running router, the first setup also restarts the network service so that
+> netifd loads the `jpipoe` protocol; LAN, Wi-Fi and PPPoE drop for a moment.
 
 1. Under **Basic Settings**, choose the **WAN Device** that is connected to your
    ONU or home gateway, and the **WAN6 Interface**: an existing DHCPv6

@@ -93,6 +93,14 @@ msgstr "BR 地址"
 msgid "Cancel"
 msgstr "取消"
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:11
+msgid "Cannot install the MAP-E SNAT rules"
+msgstr "无法安装 MAP-E SNAT 规则"
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:13
+msgid "Cannot watch duplicate address detection of the MAP-E CE address"
+msgstr "无法监视 MAP-E CE 地址的重复地址检测"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:778
 msgid "Checks and limitations"
 msgstr "检查范围与限制"
@@ -110,6 +118,7 @@ msgid "Command failed"
 msgstr "命令执行失败"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:619
+#: htdocs/luci-static/resources/protocol/jpipoe.js:45
 msgid "Configuration"
 msgstr "配置"
 
@@ -343,6 +352,14 @@ msgstr "停止 MAP-E 或卸载此软件包后，IPv6 规则仍会保留。请在
 msgid "JP IPoE"
 msgstr "JP IPoE"
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:48
+msgid "JP IPoE manages this interface. Change its settings on the JP IPoE page."
+msgstr "此接口由 JP IPoE 管理。请在 JP IPoE 页面更改其设置。"
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:17
+msgid "JP IPoE MAP-E"
+msgstr "JP IPoE MAP-E"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
 msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
 msgstr "让到达 WAN PPPoE 接口的连接（如 UPnP、PPPoE 端口转发或路由器上的 WireGuard）的响应经由 PPPoE 返回，而不是通过 MAP-E。不会开放端口或绕过防火墙。WAN 区域中必须恰好有一个 PPPoE 接口。应用更改时会重启 WAN6 和 MAP-E。"
@@ -401,6 +418,10 @@ msgstr "查找当前 WAN6 前缀对应的参数，不会更改任何设置。WAN
 msgid "Looking up parameters..."
 msgstr "正在查找参数..."
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:9
+msgid "MAP rule is invalid"
+msgstr "MAP 规则无效"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:856
 msgid "MAP-E connected · %d assigned ports in %d ranges"
 msgstr "MAP-E 已连接 · 已分配 %d 个端口，共 %d 段"
@@ -441,6 +462,10 @@ msgstr "此页面创建并管理的隧道接口名称。除非该名称已被占
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:408
 msgid "No IPv6 address"
 msgstr "无 IPv6 地址"
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:10
+msgid "No matching prefix delegation"
+msgstr "没有匹配的前缀委派"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:884
 msgid "No port forwards yet."
@@ -699,6 +724,10 @@ msgstr "正在停止 MAP-E..."
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:674
 msgid "Tear down MAP-E. WAN6 is kept."
 msgstr "断开 MAP-E。WAN6 会保留。"
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:12
+msgid "The MAP-E CE address failed duplicate address detection"
+msgstr "MAP-E CE 地址未通过重复地址检测"
 
 #: x
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:257

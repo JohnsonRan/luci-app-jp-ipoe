@@ -40,8 +40,8 @@ jp_ipoe_config_load() {
 JP_IPOE_HNAT_MAPE="/sys/kernel/debug/hnat/mape_toggle"
 JP_IPOE_HNAT_OWNED="/var/run/jp-ipoe-hnat-mape"
 
-# Inspect live interfaces, not just /tmp/map-*.rules: even a failed mapcalc
-# leaves a rule file. Never switch modes on a failed or incomplete inspection.
+# Up or pending interfaces of protocol $1, except $2. Never switch modes on a
+# failed or incomplete inspection.
 jp_ipoe_hnat_peers() {
 	local data
 	data="$(ubus call network.interface dump 2>/dev/null)" || return 1
@@ -54,8 +54,7 @@ jp_ipoe_hnat_peers() {
 		        (type(i.proto) != "string" || !length(i.interface)))))) exit(1);
 		let peers = filter(d.interface, i => i.proto == ARGV[1] &&
 		    i.interface != ARGV[2] && (i.up || i.pending));
-		// A pending MAP may still have an old rule file.
-		print(join(" ", map(peers, i => i.pending ? "?" : i.interface)));
+		print(join(" ", map(peers, i => i.interface)));
 	' "$data" "$1" "$2" 2>/dev/null
 }
 
@@ -86,20 +85,15 @@ jp_ipoe_hnat_enable() (
 	exit 0
 )
 
-# A later teardown (including an unmanaged map) may be the last user. Skip
-# the interface currently being torn down; Stop also retries without a skip.
+# Any other jpipoe interface, up or pending, still needs MAP-E mode. Skip the
+# interface currently being torn down; Stop also retries without a skip.
 jp_ipoe_hnat_release() (
 	[ -f "$JP_IPOE_HNAT_OWNED" ] && [ -e "$JP_IPOE_HNAT_MAPE" ] || exit 0
-	peers="$(jp_ipoe_hnat_peers map "$1")" || {
-		echo "Cannot verify remaining MAP interfaces; leaving MediaTek HNAT unchanged" >&2
+	peers="$(jp_ipoe_hnat_peers jpipoe "$1")" || {
+		echo "Cannot verify remaining MAP-E interfaces; leaving MediaTek HNAT unchanged" >&2
 		exit 0
 	}
-	set -f
-	for peer in $peers; do
-		case "$peer" in *[!a-zA-Z0-9_]*) exit 0 ;; esac
-		[ -f "/tmp/map-$peer.rules" ] && read -r rule < "/tmp/map-$peer.rules" || exit 0
-		case "$rule" in rule=type=lw4o6,*|rule=type=map-t,*) ;; *) exit 0 ;; esac
-	done
+	[ -z "$peers" ] || exit 0
 	if echo 0 > "$JP_IPOE_HNAT_MAPE"; then
 		rm -f "$JP_IPOE_HNAT_OWNED"
 	else

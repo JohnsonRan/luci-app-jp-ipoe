@@ -86,6 +86,14 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:11
+msgid "Cannot install the MAP-E SNAT rules"
+msgstr ""
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:13
+msgid "Cannot watch duplicate address detection of the MAP-E CE address"
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:778
 msgid "Checks and limitations"
 msgstr ""
@@ -103,6 +111,7 @@ msgid "Command failed"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:619
+#: htdocs/luci-static/resources/protocol/jpipoe.js:45
 msgid "Configuration"
 msgstr ""
 
@@ -336,6 +345,14 @@ msgstr ""
 msgid "JP IPoE"
 msgstr ""
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:48
+msgid "JP IPoE manages this interface. Change its settings on the JP IPoE page."
+msgstr ""
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:17
+msgid "JP IPoE MAP-E"
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:610
 msgid "Keep replies to connections arriving on the WAN PPPoE interface (such as UPnP, PPPoE port forwards, or router-hosted WireGuard) on PPPoE instead of returning via MAP-E. Does not open ports or bypass the firewall. Requires exactly one WAN-zone PPPoE interface. Applying this change restarts WAN6 and MAP-E."
 msgstr ""
@@ -394,6 +411,10 @@ msgstr ""
 msgid "Looking up parameters..."
 msgstr ""
 
+#: htdocs/luci-static/resources/protocol/jpipoe.js:9
+msgid "MAP rule is invalid"
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:856
 msgid "MAP-E connected · %d assigned ports in %d ranges"
 msgstr ""
@@ -433,6 +454,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:408
 msgid "No IPv6 address"
+msgstr ""
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:10
+msgid "No matching prefix delegation"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:884
@@ -691,6 +716,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:674
 msgid "Tear down MAP-E. WAN6 is kept."
+msgstr ""
+
+#: htdocs/luci-static/resources/protocol/jpipoe.js:12
+msgid "The MAP-E CE address failed duplicate address detection"
 msgstr ""
 
 #: x

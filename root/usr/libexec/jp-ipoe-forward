@@ -16,9 +16,7 @@ jp_forward_runtime() {
 	local rules public proto
 	case "$MAPE_IFACE" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
 	proto="$(uci -q get network."$MAPE_IFACE".proto)"
-	[ "$proto" = map ] || return 1
-	proto="$(uci -q get network."$MAPE_IFACE".maptype)"
-	[ "$proto" = map-e ] || return 1
+	[ "$proto" = jpipoe ] || return 1
 	network_flush_cache
 	network_is_up "$MAPE_IFACE" && network_get_ipaddr JP_PUBLIC "$MAPE_IFACE" || return 1
 	network_get_device JP_LINK "$MAPE_IFACE" && [ "$JP_LINK" = "map-$MAPE_IFACE" ] || return 1
