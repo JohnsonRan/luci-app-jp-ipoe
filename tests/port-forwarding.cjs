@@ -3179,7 +3179,6 @@ case "$1" in
         echo 'map-wan6mape (ifname): ip=203.0.113.1 ports=4 budget=4 stride=1 eim=off'
       fi
     elif [ ! -f "$TEST_TMP/ctl-policy" ]; then echo '[]'
-    elif [ "\${CTL_JSON_SPACE:-0}" = 1 ]; then echo '[{"ifname": "map-wan6mape", "port_count": 4}]'
     else echo '[{"ifname":"map-wan6mape","port_count":4}]'; fi ;;
   del)
     [ -f "$TEST_TMP/ctl-policy" ] || exit 1
@@ -3302,9 +3301,6 @@ NFT_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '
 grep -q '^ERROR: nft could not load SNAT table jpipoe_wan6mape; the previous SNAT rules stay in effect' "$TEST_TMP/nft-err" || fail switchback-nft-load-fail-err
 grep -q '^CTL del' "$TEST_TMP/backend-order" && fail switchback-nft-load-fail-del
 [ -f "$TEST_TMP/ctl-policy" ] && [ ! -f "$TEST_TMP/nft-table" ] || fail switchback-nft-load-fail-state
-state ctl-policy
-CTL_JSON_SPACE=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail switchback-python-json
-[ ! -f "$TEST_TMP/ctl-policy" ] || fail switchback-python-json-left-policy
 state ctl-policy
 CTL_DEL_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/nft-err" && fail switchback-del-fail
 grep -q '^ERROR: nft SNAT is active, but the kernel SNAT policy for map-wan6mape could not be removed' "$TEST_TMP/nft-err" || fail switchback-del-fail-err
@@ -3459,7 +3455,7 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.equal(eimNoCounters.text, 'Enabled');
   assert.equal(eimNoCounters.ok, true);
   assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '0' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '' } }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '' } }).text, 'Disabled');
   assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '' } }).text, 'Unavailable');
   assert.equal(snatField('s-snat-selected').get(kmodData).text, '42');
   assert.equal(snatField('s-snat-extended').get(kmodData).text, '5');

@@ -235,44 +235,33 @@ def main():
         b = lab.call(op='hold', name='b')
         print('PASS: nft -> kmod keeps the old connection and maps new flows in the module')
 
-        stats = json.loads(lab.ctl('--json', 'stats').stdout)
-        if 'eim_hits' in stats:
-            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
-            check(pol.get('eim_udp') is False, 'expected eim_udp=false, got %r' % (pol,))
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eim_udp') is False, 'expected eim_udp=false, got %r' % (pol,))
 
-            lab.helper('apply', 'kmod', eim=True)
-            check(lab.state() == (False, True), 'kmod eim state %s' % (lab.state(),))
-            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
-            check(pol.get('eim_udp') is True, 'expected eim_udp=true, got %r' % (pol,))
-            check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim enable')
-            check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim enable')
+        lab.helper('apply', 'kmod', eim=True)
+        check(lab.state() == (False, True), 'kmod eim state %s' % (lab.state(),))
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eim_udp') is True, 'expected eim_udp=true, got %r' % (pol,))
+        check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim enable')
+        check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim enable')
 
-            before_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
-            peers = lab.call(op='udp_eim')
-            check(len(peers) == 2 and peers[0] == peers[1],
-                  'udp_eim mapped same local port to distinct public peers: %s' % (peers,))
-            ip, port = peers[0].split(':')
-            check(ip == PUBLIC and int(port) in ALLOWED, 'unexpected eim mapping %s' % peers[0])
-            after_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
-            check(after_hits > before_hits, 'eim_hits did not increase (%d -> %d)' % (before_hits, after_hits))
+        before_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
+        peers = lab.call(op='udp_eim')
+        check(len(peers) == 2 and peers[0] == peers[1],
+              'udp_eim mapped same local port to distinct public peers: %s' % (peers,))
+        ip, port = peers[0].split(':')
+        check(ip == PUBLIC and int(port) in ALLOWED, 'unexpected eim mapping %s' % peers[0])
+        after_hits = json.loads(lab.ctl('--json', 'stats').stdout)['eim_hits']
+        check(after_hits > before_hits, 'eim_hits did not increase (%d -> %d)' % (before_hits, after_hits))
 
-            lab.helper('apply', 'kmod', eim=False)
-            pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
-            check(pol.get('eim_udp') is False, 'expected eim_udp=false after disable, got %r' % (pol,))
-            check(json.loads(lab.ctl('--json', 'stats').stdout).get('eim_active') == 0,
-                  'expected eim_active=0 after EIM disable drain')
-            check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim disable')
-            check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim disable')
-            print('PASS: kmod --eim toggle preserves existing flows and keeps one public UDP port across destinations')
-        else:
-            check(os.environ.get('REQUIRE_EIM') != '1',
-                  'REQUIRE_EIM=1 but mape-snat-ctl stats lacks eim_hits')
-            res = lab.helper('apply', 'kmod', eim=True, expect_fail=True)
-            check('ERROR:' in res.stderr, 'missing ERROR diagnostic on unsupported EIM: %r' % (res.stderr,))
-            check(lab.state() == (False, True), 'failed EIM toggle altered backend state: %s' % (lab.state(),))
-            check(lab.call(op='ask', name='a') == a, 'failed EIM toggle disrupted nft connection')
-            check(lab.call(op='ask', name='b') == b, 'failed EIM toggle disrupted kmod connection')
-            print('SKIP: kmod without EIM support (verified fail-closed on eim=1)')
+        lab.helper('apply', 'kmod', eim=False)
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eim_udp') is False, 'expected eim_udp=false after disable, got %r' % (pol,))
+        check(json.loads(lab.ctl('--json', 'stats').stdout).get('eim_active') == 0,
+              'expected eim_active=0 after EIM disable drain')
+        check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim disable')
+        check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim disable')
+        print('PASS: kmod --eim toggle preserves existing flows and keeps one public UDP port across destinations')
 
         lab.helper('apply', 'nft')
         check(lab.state() == (True, False), 'nft switchback state %s' % (lab.state(),))
