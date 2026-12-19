@@ -3166,9 +3166,7 @@ json=0
 [ "$1" = --json ] && { json=1; shift; }
 case "$1" in
   stats)
-    [ "\${CTL_STATS_FAIL:-0}" = 0 ] || exit 1
-    [ "\${CTL_EIM_OK:-0}" = 1 ] && echo 'eim_hits=0'
-    true ;;
+    [ "\${CTL_STATS_FAIL:-0}" = 0 ] || exit 1 ;;
   set) [ "\${CTL_SET_FAIL:-0}" = 0 ] && : > "$TEST_TMP/ctl-policy" ;;
   get)
     [ "\${CTL_UNLOADED:-0}" = 0 ] || exit 2
@@ -3261,14 +3259,8 @@ state
 [ "$(NFT_LIST_FAIL=1 PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = unknown ] || fail active-nft-unknown
 [ "$(CTL_GET_FAIL=1 PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = unknown ] || fail active-kmod-unknown
 
-# snat_eim=1 must probe eim_hits= before touching ctl set or nft, and only
-# pass --eim when enabled.
+# snat_eim=1 passes --eim and reads eim=udp back before removing the nft table.
 DB_jp_ipoe_config_snat_eim=1
-state nft-table
-CTL_EIM_OK=0 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eim-unsupported
-grep -q '^ERROR: UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later' "$TEST_TMP/kmod-err" || fail kmod-eim-unsupported-msg
-grep -q '^CTL set ' "$TEST_TMP/backend-order" && fail kmod-eim-unsupported-called-set
-grep -q '^NFT ' "$TEST_TMP/backend-order" && fail kmod-eim-unsupported-touched-nft
 state nft-table
 CTL_EIM_OK=1 CTL_EIM_GET_OFF=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eim-readback-off
 grep -q '^ERROR: Kernel SNAT policy for map-wan6mape did not enable UDP Endpoint-Independent Mapping' "$TEST_TMP/kmod-err" || fail kmod-eim-readback-msg
@@ -3345,9 +3337,7 @@ cat > "$TEST_TMP/ctl-bin2/mape-snat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
   stats)
-    [ "\${CTL_OK:-1}" = 1 ] || exit 1
-    [ "\${CTL_EIM_OK:-0}" = 1 ] && echo 'eim_hits=0'
-    true ;;
+    [ "\${CTL_OK:-1}" = 1 ] || exit 1 ;;
   get) [ "\${CTL_GET_FAIL:-0}" = 0 ] && { [ "$#" = 1 ] || [ "\${CTL_POL:-1}" = 1 ]; } ;;
   *) exit 1 ;;
 esac
@@ -3371,9 +3361,7 @@ CTL_OK=0 PATH="$CTL_DIR2:$PATH" validate_config && fail unloaded-kmod
 CTL_OK=1 PATH="$CTL_DIR2:$PATH" validate_config || fail loaded-kmod
 DB_jp_ipoe_config_snat_eim=1
 jp_ipoe_config_load
-CTL_OK=1 CTL_EIM_OK=0 PATH="$CTL_DIR2:$PATH" validate_config 2>"$TEST_TMP/val-err" && fail unsupported-eim
-grep -q '^ERROR: UDP Endpoint-Independent Mapping requires' "$TEST_TMP/val-err" || fail unsupported-eim-msg
-CTL_OK=1 CTL_EIM_OK=1 PATH="$CTL_DIR2:$PATH" validate_config || fail supported-eim
+CTL_OK=1 PATH="$CTL_DIR2:$PATH" validate_config || fail kmod-eim
 DB_jp_ipoe_config_snat_backend=nft
 jp_ipoe_config_load
 PATH="/usr/bin:/bin" validate_config || fail nft-ignores-snat-eim
@@ -3409,17 +3397,11 @@ CTL_DIR3="$(cd "$TEST_TMP/ctl-bin3" && pwd)"
 cat > "$TEST_TMP/ctl-bin3/mape-snat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
-  get) [ "$2 $3" = '--ifname map-wan6mape' ] && {
-    if [ -n "\${CTL_EIM:-}" ]; then
-      echo "map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619 eim=\${CTL_EIM}"
-    else
-      echo 'map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619'
-    fi
-  } ;;
+  get) [ "$2 $3" = '--ifname map-wan6mape' ] &&
+    echo "map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619 eim=\${CTL_EIM}" ;;
   stats)
     printf 'selected=42\nexhausted=1\nbudget_miss=2\nactive_claims=0\nextended=5\nnat_fail=0\nhook_registered=1\n'
-    [ -n "\${CTL_EIM:-}" ] && printf 'eim_hits=12\neim_misses=3\neim_conflicts=1\neim_active=2\neim_evictions=0\n'
-    true ;;
+    printf 'eim_hits=12\neim_misses=3\neim_conflicts=1\neim_active=2\neim_evictions=0\n' ;;
   *) exit 1 ;;
 esac
 CTL
@@ -3427,26 +3409,22 @@ chmod +x "$TEST_TMP/ctl-bin3/mape-snat-ctl"
 uci() { return 1; }
 conntrack() { return 1; }
 nft() { [ "$*" = "list table inet jpipoe_wan6mape" ] && [ "$NFT_ACTIVE" = 1 ]; }
-PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
-echo "---EIM_UDP---"
 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 echo "---EIM_OFF---"
 CTL_EIM=off PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 echo "---EIM_BOTH---"
 NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 `, info);
-  const [kmodLegacyStatus, kmodEimUdpStatus, kmodEimOffStatus, bothStatus] = kmodStatusOut.split(/^---EIM_(?:UDP|OFF|BOTH)---$/m);
+  const [kmodEimUdpStatus, kmodEimOffStatus, bothStatus] = kmodStatusOut.split(/^---EIM_(?:OFF|BOTH)---$/m);
   assert.match(bothStatus, /^snat_backend=nft$/m);
   for (const k of ['ports', 'selected', 'eim_udp', 'eim_hits', 'eim_active'])
     assert.match(bothStatus, new RegExp(`^${k}=$`, 'm'));
-  assert.match(kmodLegacyStatus, /^snat_backend=kmod$/m);
-  assert.match(kmodLegacyStatus, /^selected=42$/m);
-  assert.match(kmodLegacyStatus, /^exhausted=1$/m);
-  assert.match(kmodLegacyStatus, /^ports=1004$/m);
-  assert.match(kmodLegacyStatus, /^extended=5$/m);
-  assert.match(kmodLegacyStatus, /^nat_fail=0$/m);
-  for (const k of ['eim_udp', 'eim_hits', 'eim_misses', 'eim_conflicts', 'eim_active', 'eim_evictions'])
-    assert.match(kmodLegacyStatus, new RegExp(`^${k}=$`, 'm'));
+  assert.match(kmodEimOffStatus, /^snat_backend=kmod$/m);
+  assert.match(kmodEimOffStatus, /^selected=42$/m);
+  assert.match(kmodEimOffStatus, /^exhausted=1$/m);
+  assert.match(kmodEimOffStatus, /^ports=1004$/m);
+  assert.match(kmodEimOffStatus, /^extended=5$/m);
+  assert.match(kmodEimOffStatus, /^nat_fail=0$/m);
   assert.match(kmodEimUdpStatus, /^eim_udp=1$/m);
   assert.match(kmodEimUdpStatus, /^eim_hits=12$/m);
   assert.match(kmodEimUdpStatus, /^eim_misses=3$/m);

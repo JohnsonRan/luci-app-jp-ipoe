@@ -1181,7 +1181,7 @@ validate_interface_roles() {
 }
 
 validate_config() {
-	local port pppoe_split_sec stats_out
+	local port pppoe_split_sec
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
@@ -1208,12 +1208,8 @@ validate_config() {
 		nft) ;;
 		kmod)
 			if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-				! stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
+				! mape-snat-ctl stats >/dev/null 2>&1; then
 				log_err "SNAT backend 'kmod' requires kmod-mape-snat (loaded) and mape-snat-ctl."
-				return 1
-			fi
-			if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
-				log_err "UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later (reload the module or reboot after upgrading)."
 				return 1
 			fi
 			;;

@@ -178,7 +178,7 @@ active_backend() {
 
 apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
-	local nft_table range port index proto stats_out get_out
+	local nft_table range port index proto get_out
 
 	load_snat_backend
 	case "$SNAT_BACKEND" in
@@ -198,12 +198,8 @@ apply_rules() {
 
 	if [ "$SNAT_BACKEND" = "kmod" ]; then
 		if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-			! stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
+			! mape-snat-ctl stats >/dev/null 2>&1; then
 			echo "ERROR: Kernel SNAT backend (kmod-mape-snat / mape-snat-ctl) is not available." >&2
-			return 1
-		fi
-		if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
-			echo "ERROR: UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later (reload the module or reboot after upgrading)." >&2
 			return 1
 		fi
 		# Positional args $1-$4 were already saved to locals and this kmod branch returns.
@@ -219,7 +215,7 @@ apply_rules() {
 			case " $get_out " in
 				*" eim=udp "*) ;;
 				*)
-					echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping; reload kmod-mape-snat or reboot after upgrading." >&2
+					echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping." >&2
 					withdraw_kmod_behind_nft "$nft_table" "$link"
 					return 1
 					;;
