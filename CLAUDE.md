@@ -4,7 +4,7 @@ Engineering constraints for coding agents. User-facing docs live in [README.md](
 
 ## What this is
 
-OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6plus). No binary: shell scripts, a patched netifd `map.sh`, a LuCI view and UCI config. `root/` is copied verbatim to the device; `htdocs/` is LuCI JS. Runtime baseline: OpenWrt 25.12+ / SNAPSHOT (`apk`, Linux 6.12+, fw4/nftables, BusyBox ash). Firmware builds must include ucode and its uloop, ubus and rtnl modules; event waits do not support missing dependencies.
+OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6plus). No binary: shell scripts, its own netifd protocol `jpipoe`, a LuCI view and UCI config. `root/` is copied verbatim to the device; `htdocs/` is LuCI JS. Runtime baseline: OpenWrt 25.12+ / SNAPSHOT (`apk`, Linux 6.12+, fw4/nftables, BusyBox ash). Firmware builds must include ucode and its uloop, ubus and rtnl modules; event waits do not support missing dependencies.
 
 - Tests: `node tests/port-forwarding.cjs` (mocked OpenWrt, needs POSIX sh/awk). Real correctness still needs an OpenWrt device on a live NTT line.
 - Build only inside the OpenWrt SDK (`luci.mk`). Keep the `luci.mk` include after the custom postinst/prerm hooks, do not call `BuildPackage` again, and keep the literal `# call BuildPackage - OpenWrt buildroot signature` comment (scan.mk needs it). CI: `.github/workflows/ci.yml` (regressions, Linux netns SNAT, KVM kmod backend switch via `openwrt-mape-snat`). Bump `PKG_VERSION`/`PKG_RELEASE` for releases.
@@ -14,13 +14,14 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 | Path | Role |
 |---|---|
 | `root/usr/sbin/jp-ipoe-setup` | Entry point: `start`, `repair`, `apply`/`apply_repair`/`apply_status`, `stop`, `boot`, `status`, `resolve`, `forward_*`, `uninstall` (package prerm only). Mutations run under `run_locked`. |
-| `root/usr/share/jp-ipoe/config.sh` | `jp_ipoe_config_load` defaults, shared helpers (`jp_ipoe_mapcalc_lookup`, `find_pppoe_sections`). |
-| `root/usr/share/jp-ipoe/map.sh` | Patched netifd MAP protocol; installed by `jp-ipoe-install-map` (backup `map.sh.orig`, `restore` on prerm). |
+| `root/usr/share/jp-ipoe/config.sh` | `jp_ipoe_config_load` defaults, shared helpers (`jp_ipoe_mapcalc_lookup`, `find_pppoe_sections`, `jp_ipoe_proto_peers`). |
+| `root/lib/netifd/proto/jpipoe.sh` | netifd `jpipoe` protocol, MAP-E only, derived from stock `map.sh`. Package-owned; never copied over a system file. |
 | `root/usr/libexec/jp-ipoe-map-nft` | Multi-range SNAT backend selector: weighted `nft` (`inet jpipoe_<cfg>`) default or optional `mape-snat-ctl` (`kmod`). |
 | `root/usr/libexec/jp-ipoe-info` | Status JSON, offline rule lookup (`resolve`, `resolve_addr`) from `mape-rules`. |
 | `root/usr/libexec/jp-ipoe-forward` + `share/jp-ipoe/forward.sh` | IPv4 DNAT forwards (netifd data) and native IPv6 fw4 rules. |
 | `root/usr/libexec/jp-ipoe-readonly` | Only exec path for the read ACL. |
 | `htdocs/.../view/jp_ipoe/config.js` | Single view, three client-side tabs (Configuration / Status / Port Forwarding). |
+| `htdocs/.../protocol/jpipoe.js` | Registers `jpipoe` for Network → Interfaces: tunnel device, error codes, no editable options. |
 
 ## Invariants
 
@@ -39,7 +40,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Failed full setup calls `rollback_failed_start`, which is managed MAP-E teardown and not a transaction. Report cleanup failure as partial state. Once WAN6 is configured, it stays through later failures and through Stop.
 
 **Ownership guards**
-- `validate_interface_roles`: WAN6 is missing or DHCPv6; MAP is missing or `map`/`map-e` with `tunlink`=WAN6; never LAN or equal names.
+- `validate_interface_roles`: WAN6 is missing or DHCPv6; MAP is missing or `jpipoe` with `tunlink`=WAN6; never LAN or equal names.
 - `find_firewall_zone` / `resolve_ipoe_firewall_zone`: return 1 when missing, 2 when ambiguous; never move MAP into a second zone. PPPoE selection is scoped to the WAN zone.
 - Do not loosen either set of guards.
 
@@ -51,18 +52,20 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - `boot` stops managed IPoE and WAN PPPoE, restarts WAN6, then forces full setup. This sequence is explicitly required by the user; do not simplify away stop or WAN6 restart. Keep this separate from normal `start`. Only a matching relay boot may reuse its mandatory WAN6 restart; require a fresh direct address and matching live/configured /64. When Enable at Boot is on, the managed MAP has `auto=0` and the service starts it explicitly. Locked WAN6 hotplug recovery may request a targeted MAP up after netifd restart. Only Auto may restage a changed /64 and MAP parameters together, after resolving the direct address. Never run the boot/start pipeline from hotplug.
 - `run_locked` restores stopped PPPoE while still holding the lock, on success, failure and INT/TERM/HUP. A failed restore makes the operation fail.
 
-**Patched `map.sh`**
-- Keep the `JP_IPOE_PATCH_VERSION=` marker; install/restore depend on it.
-- MAP-E/lw4o6 setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Listener failure is not timeout: unwind and report `CE_DAD_LISTENER_FAILED`. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
-- Setup and teardown delete only this map's stock `/var/run/map-portsets/{,chains/}map-<cfg>.nft` (fw4 would load stock SNAT beside `jpipoe_<cfg>`). Only the configured MAP-E/WAN6 pair may enable the vendor `mtkhnat` `mape_toggle` before publishing. Skip if DS-Lite is active or pending. Restore only a package-owned switch after the last MAP-E teardown; a failed write warns but does not fail setup.
-- Live prerm calls locked `uninstall` directly, not init stop (rc.common masks errors). After guarded stop, remove the netifd MAP object and wait for its disappearance from a valid dump; `up=false` alone is not teardown completion. Clean/check the owned SNAT table before restoring the handler. Keep this package-only barrier out of normal stop/boot.
-- Even if uninstall cleanup fails, prerm restores the stock backup atomically or withdraws the owned handler, because apk can purge helpers anyway; report partial state and return failure. Image-root hooks must not stop host services. Never touch foreign handlers or backups.
+**`jpipoe` protocol**
+- Never install anything over `/lib/netifd/proto/map.sh`. Keep the stock names `map-<cfg>` (device) and `/tmp/map-<cfg>.rules` (status, forwarding, HNAT peers, flow offloading). Keep the rule line in stock field order; `configuration_is_current` compares it.
+- netifd loads handlers only at start. A full setup runs `ensure_jpipoe_protocol` after validation and before any managed write; `boot` runs it after its stop (role checks only) and before stopping PPPoE, because a restart would bring PPPoE back up behind `run_locked`: if `get_proto_handlers` lacks `jpipoe`, restart the network service once and verify; never restart on a failed lookup.
+- No backward compatibility (the only user reflashes): no migration from the `proto map` layout of earlier versions, no legacy acceptance in guards, no restore of the `map.sh` they patched. Do not add any back.
+- MAP-E setup adds the `<cfg>_` CE alias and waits (bounded by `JP_IPOE_CE_DAD_WAIT`) for its DAD before `proto_send_update`. Publish on timeout, but on explicit `dadfailed` unwind this setup’s alias, SNAT and rule file and report `CE_DAD_FAILED` without publishing. Listener failure is not timeout: unwind and report `CE_DAD_LISTENER_FAILED`. Building the alias JSON outside a subshell wipes the pending proto update. Keep `MAPE_UP_WAIT_TIMEOUT` above that bound.
+- Only the configured MAP-E/WAN6 pair may enable the vendor `mtkhnat` `mape_toggle` before publishing. Skip if DS-Lite is active or pending. Restore only a package-owned switch after the last `jpipoe` teardown; a failed write warns but does not fail setup.
+- Live prerm calls locked `uninstall` directly, not init stop (rc.common masks errors). After guarded stop, remove the netifd MAP object and wait for its disappearance from a valid dump; `up=false` alone is not teardown completion. Clean/check the owned SNAT table while the `jpipoe` handler is still installed. Keep this package-only barrier out of normal stop/boot.
+- If uninstall cleanup fails, prerm reports partial state and returns failure. Image-root hooks do nothing: they never stop host services, and no package hook writes `map.sh`.
 
 **SNAT**
 - Rotate among `pool_*` chains via `numgen inc` + vmap, with range SNAT inside the selected segment. Weight the rotation by port count (`mod RANGETOTAL`, one interleaved slot per port); an even per-pool rotation overloads the one-port fragments that reservations leave behind.
 - Do not force single-port preservation.
 - Recreate the nft table in one nft transaction.
-- Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. When a newly set policy cannot be kept (EIM readback or table removal failed), withdraw it only while `jpipoe_<cfg>` is confirmed present; otherwise it may be the only SNAT. Removing the old backend succeeds only when it is confirmed gone (`nft list tables`, a `mape-snat-ctl --json get` dump, or an unloaded module); a leftover priority-0 table still maps every new connection, so never swallow that failure. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`. Optional `snat_eim=1` (hot-applied via `refresh_snat_reservations`, ignored on `nft`) must probe `eim_hits=` in `validate_config`/`apply_rules`, pass `--eim` only when enabled for old-CLI compatibility, and read back `mape-snat-ctl get --ifname` for `eim=udp` before removing `jpipoe_<cfg>`.
+- Optional `snat_backend='kmod'` (`mape-snat-ctl` + `kmod-mape-snat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. When a newly set policy cannot be kept (EIM readback or table removal failed), withdraw it only while `jpipoe_<cfg>` is confirmed present; otherwise it may be the only SNAT. Removing the old backend succeeds only when it is confirmed gone (`nft list tables`, a `mape-snat-ctl --json get` dump, or an unloaded module); a leftover priority-0 table still maps every new connection, so never swallow that failure. Fail closed if `mape-snat-ctl stats` fails; never make `kmod-mape-snat` a mandatory `LUCI_DEPENDS`. Optional `snat_eim=1` (hot-applied via `refresh_snat_reservations`, ignored on `nft`) passes `--eim` and must read back `mape-snat-ctl get --ifname` for `eim=udp` before removing `jpipoe_<cfg>`.
 
 **MSS clamping**
 - Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.

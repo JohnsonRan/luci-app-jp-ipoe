@@ -38,11 +38,14 @@ do not add a second invocation or move the include before custom package
 hooks. Keep the literal `# call BuildPackage - OpenWrt buildroot signature`
 comment so OpenWrt's package scanner discovers the package.
 
-`post-install` installs the bundled MAP handler and refreshes LuCI/rpcd state on a
-live install. OpenWrt 25.12 `apk` separates upgrades into `post-upgrade`
-(running `default_postinst` with `PKG_UPGRADE=1` and our `postinst-pkg`) and
-never invokes `pre-deinstall` or `stop` during an upgrade, so manually applied
-MAP-E stays up when `enabled=0`. Ordinary stop and boot behavior are unchanged.
+The netifd protocol handler `/lib/netifd/proto/jpipoe.sh` is an ordinary
+package file; no hook copies, patches or restores a system file. On a live
+install, `post-install` only refreshes LuCI/rpcd state. OpenWrt 25.12 `apk`
+separates upgrades into `post-upgrade` (running `default_postinst` with
+`PKG_UPGRADE=1` and our `postinst-pkg`) and never invokes `pre-deinstall` or
+`stop` during an upgrade. `default_postinst` starts an enabled service, so with
+Enable at Boot on an upgrade runs `jp-ipoe-setup start`; with `enabled=0`,
+manually applied MAP-E stays up. Ordinary stop and boot behavior are unchanged.
 
 On live uninstall, `pre-deinstall` invokes `jp-ipoe-setup uninstall` directly:
 the procd `rc.common` stop wrapper does not propagate `stop_service` failure.
@@ -52,21 +55,15 @@ interfaces), requests removal of the netifd MAP object, then waits up to 30s for
 its absence from a valid interface dump. netifd retains that object until
 protocol teardown completes; `up=false` also describes an in-progress teardown
 and is not sufficient. After waiting, the action explicitly cleans the owned
-SNAT table and verifies its absence with a readable nft dump before restoring
-the handler. Ordinary stop and the required boot sequence are unchanged.
+SNAT table and verifies its absence with a readable nft dump, while the
+`jpipoe` handler is still installed. Ordinary stop and the required boot
+sequence are unchanged.
 
 Timeouts/unknown state trigger best-effort SNAT cleanup and a nonzero result with
-an `ERROR:` diagnostic, not a success claim. The outer hook still restores/withdraws
-the owned handler after any failure (including lock/ownership refusal), because
-`apk` can purge helpers despite a failing hook. Such failure requires manual review
-of partial network/firewall state. Image-root hooks never touch host services. It
-leaves foreign handlers and their backups untouched. Restoration prepares a
-same-directory temporary file before rename. If restoration fails, it preserves
-the backup and attempts to remove the owned patched handler: `apk` continues
-purging package files even when `pre-deinstall` fails. If no usable backup exists,
-the patched handler is removed; reinstall `map` to recover stock support. An
-unwritable filesystem can prevent both restoration and withdrawal and requires
-manual recovery. No hook claims to validate live tunnel behavior.
+an `ERROR:` diagnostic, not a success claim; `apk` can still purge the package
+files, so such failure requires manual review of partial network/firewall
+state. Image-root hooks do nothing. No hook claims to validate live tunnel
+behavior.
 
 Bump `PKG_VERSION` / `PKG_RELEASE` when releasing. A successful package build is
 not a live-line connectivity test.
@@ -80,7 +77,8 @@ not a live-line connectivity test.
 | [`jp-ipoe-readonly`](../root/usr/libexec/jp-ipoe-readonly) | Executable, single-argument inspection whitelist for read-only LuCI sessions. |
 | [`config.sh`](../root/usr/share/jp-ipoe/config.sh) | Loads plugin settings and saved IPv4 forwarding rules from UCI. |
 | [`jp-ipoe-info`](../root/usr/libexec/jp-ipoe-info) | Status and offline MAP-E parameter lookup. |
-| [`map.sh`](../root/usr/share/jp-ipoe/map.sh) | Patched netifd MAP protocol handler; publishes redirects after SNAT reservation. |
+| [`jpipoe.sh`](../root/lib/netifd/proto/jpipoe.sh) | netifd `jpipoe` protocol (MAP-E only); publishes redirects after SNAT reservation. |
+| [`jpipoe.js`](../htdocs/luci-static/resources/protocol/jpipoe.js) | Lets **Network → Interfaces** recognise `jpipoe`, its tunnel and error codes; no editable options. |
 | [`jp-ipoe-map-nft`](../root/usr/libexec/jp-ipoe-map-nft) | Manages per-interface SNAT allocation via weighted `nft` (`inet jpipoe_<cfg>`) or optional `mape-snat-ctl` (`kmod`). |
 | [`jp-ipoe-forward`](../root/usr/libexec/jp-ipoe-forward), [`forward.sh`](../root/usr/share/jp-ipoe/forward.sh) | Validates and updates IPv4 forwarding and native IPv6 allowances. |
 
@@ -92,6 +90,28 @@ New plugin options must stay synchronized across the default UCI file,
 Status polling runs every ten seconds only while the Status tab is visible;
 entering that tab also refreshes immediately. There is one menu node, not
 separate configuration/status pages.
+
+### netifd protocol
+
+The managed MAP-E section uses `proto 'jpipoe'`, a MAP-E-only handler derived
+from the stock `map.sh`. It keeps the stock tunnel name `map-<cfg>`, rule file
+`/tmp/map-<cfg>.rules` and `ipip6` tunnel, so status, forwarding, MSS clamping,
+flow offloading and vendor HNAT see the same device. It reads only the
+options setup writes; `maptype`, `rule` and `psid` do not apply. The stock
+`map.sh` stays untouched for any other MAP interface.
+
+netifd reads protocol handlers only when it starts; `ubus call network reload`
+does not rescan them. Right after a package install without a reboot,
+`ubus call network get_proto_handlers` lacks `jpipoe`.
+A full setup then restarts the network service once, after validation and
+before any managed state is written. `boot` checks after its stop (which only
+checks roles) and before stopping PPPoE, which a restart would bring back up;
+netifd normally has the handler by then. The restart briefly interrupts LAN,
+Wi-Fi and PPPoE too; the LuCI Apply poll retries through it. A failed
+restart, or a handler still missing after 30s, fails the setup with `ERROR:`.
+
+There is no migration from versions before `jpipoe`: ownership checks refuse
+their `proto 'map'` section.
 
 ### Kernel diagnostics
 
@@ -189,9 +209,10 @@ commands do not create interfaces.
 
 `validate_interface_roles()` rejects unsafe/equal names, LAN, an existing WAN6
 that is not a DHCPv6 interface, and a MAP name already used by an unrelated
-section/protocol/tunnel. An existing MAP section must use `map-e` and link to
-the selected WAN6. Start and Stop both permit a missing WAN6. These checks intentionally refuse ambiguous legacy partial state
-rather than guessing ownership.
+section/protocol/tunnel, or longer than 11 characters (the `map-` device name
+must fit IFNAMSIZ). An existing MAP section must use `jpipoe` and link to the
+selected WAN6. Start and Stop both permit a missing WAN6. These checks
+intentionally refuse ambiguous partial state rather than guessing ownership.
 
 Firewall selection is read-only until ownership is validated. Prefer WAN6's
 existing unique zone, then the `wan` network's zone, then a uniquely named
@@ -212,7 +233,6 @@ creates WAN6 if missing). The boot service sets the managed MAP interface's
 `auto=0` when Enable at Boot is on: netifd may reload the saved definition
 before the service starts or during setup, but only explicit `ifup` should
 start the tunnel. With the option off, setup restores the default autostart.
-The first boot after upgrading can still encounter the old definition.
 
 After successful setup, `/var/run/jp-ipoe-netifd` holds only the interface
 names and netifd PID/start ticks for this boot. This event guard is not a
@@ -277,10 +297,6 @@ IPv6 Option rules come from the fc2 calculator tables. OCN Virtual Connect
 rules are the list fetched from the OCN rule server (`/33` to `/40`,
 including blocks the fc2 calculator reports as unsupported), published as
 `ocn-map-rules.txt` in [imototakashi/ocnvc-calculation](https://github.com/imototakashi/ocnvc-calculation).
-After upgrading, the first Auto Apply may rebuild the tunnel for a changed OCN
-rule or for BIGLOBE `2404:7a82::/38`, `2404:7a83::/38`, `2404:7a86::/38` and
-`2404:7a87::/38`. For those four, only the prefix spelling changed (`:0::` to
-`::`); the address and port mapping are unchanged.
 
 To refresh OCN data, convert that file's
 `<prefix> <len> <ipv4> <len> <psid-len> <ea-len> <br>` columns with offset
@@ -314,12 +330,12 @@ so DAD there takes about 10-11s.
 
 The stock handler publishes the tunnel and its IPv4 default route first and only
 then adds the `<cfg>_` alias that carries the CE address, so LAN IPv4 traffic was
-blackholed for that whole window. The patched handler adds the alias just
+blackholed for that whole window. The `jpipoe` handler adds the alias just
 before `proto_send_update`, waits via `jp-ipoe-wait.uc` (RTNL `RTM_NEWADDR`/
 `RTM_DELADDR` on `RTNLGRP_IPV6_IFADDR`, up to `JP_IPOE_CE_DAD_WAIT`, 15s) and
 verifies `ip -6 addr show to <CE>/128`. A missing or tentative address at timeout is
 inconclusive, so the handler still publishes for compatibility. A confirmed
-`dadfailed` instead aborts MAP-E/lw4o6 before publishing any route or redirect.
+`dadfailed` instead aborts MAP-E before publishing any route or redirect.
 The handler takes down the alias if its creation succeeded, removes any SNAT
 table installed by this setup and the temporary rule file, reports
 `CE_DAD_FAILED` and blocks automatic restart. This leaves other routes such as
@@ -329,10 +345,8 @@ leaves room for the wait. The alias JSON is built in a subshell because
 
 ### SNAT allocation
 
-The installer copies the patched handler to `/lib/netifd/proto/map.sh`, backing
-up an existing unpatched handler as `map.sh.orig`. Preserve its
-`JP_IPOE_PATCH_VERSION=` marker. The patch addresses stock first-range-only
-SNAT behavior by delegating multi-range allocation to `jp-ipoe-map-nft`.
+The `jpipoe` handler delegates multi-range allocation to `jp-ipoe-map-nft`
+instead of the stock handler's SNAT (first range only before `map` 8).
 
 `build_ranges()` normalizes the legal port union and splits it around manual
 and managed forwarding reservations. New TCP/UDP mappings and ICMP echo IDs
@@ -371,12 +385,9 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 `jpipoe_<cfg>`'s `0`) via `mape-snat-ctl set` before removing any existing
 `jpipoe_<cfg>` table, and conversely installs `jpipoe_<cfg>` before calling
 `mape-snat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
-When `snat_eim` is enabled (`1`) alongside `'kmod'`, both `validate_config` and
-`apply_rules` check `mape-snat-ctl stats` for `eim_hits=` before making changes
-and fail closed if the running module or CLI is too old; `jp-ipoe-map-nft`
-passes `--eim` to `mape-snat-ctl set` only when `snat_eim` is `1` (preserving
-compatibility with older `mape-snat-ctl`), then verifies `mape-snat-ctl get
---ifname` reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
+When `snat_eim` is enabled (`1`) alongside `'kmod'`, `jp-ipoe-map-nft` passes
+`--eim` to `mape-snat-ctl set`, then verifies `mape-snat-ctl get --ifname`
+reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
 The switch is not a transaction. If the new policy cannot be kept (the EIM
 readback fails, or the `jpipoe_<cfg>` table cannot be removed) and that table is
 confirmed present, the helper withdraws the policy: the table still maps every new
@@ -385,18 +396,9 @@ With no table, or an unreadable nft state, the policy may be the only SNAT and
 stays. A failed `nft -f` leaves the previous rules in place.
 Changing `snat_eim` takes effect hot via `refresh_snat_reservations` without
 restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` from `mape-snat-ctl get`
-and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If capability
-checks fail (`mape-snat-ctl` missing, module not loaded, or EIM unsupported),
-`validate_config` and `apply_rules` abort before changing live state.
-
-The stock handler of `map` 8 and later (openwrt/openwrt#26179) writes its own
-per-range SNAT rules to `/var/run/map-portsets/map-<cfg>.nft` and
-`chains/map-<cfg>.nft`, which fw4 includes. Such files survive until reboot
-if the stock handler ran before this one was installed, and the next fw4
-reload would add rules that ignore forwarding reservations. Setup and
-teardown remove only the files for their own map. Either live include on disk
-also forces a full Apply after an upgrade, even when the patched handler has
-already been reinstalled.
+and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If
+`mape-snat-ctl` is missing or the module is not loaded, `validate_config` and
+`apply_rules` abort before changing live state.
 
 ### MediaTek vendor HNAT
 
@@ -411,7 +413,7 @@ offload of both tunnel types is not supported.
 
 The driver may log the old mode to the kernel instead of returning it. Leave
 a readable 1 alone; otherwise track our switch in `/var/run/jp-ipoe-hnat-mape`.
-The last MAP-E teardown restores the driver default (0), not an assumed
+The last `jpipoe` teardown restores the driver default (0), not an assumed
 readback value. Stop retries cleanup if netifd lost the interface. Keep the
 marker on uncertain peer state or failed reset. A failed switch warns but
 does not block publication. Mainline `mtk_ppe` has no such switch.
@@ -520,8 +522,8 @@ No persistent firewall redirect is created and `dont_snat_to` is not rewritten.
 
 Addition reserves SNAT ports first, rechecks conflicts, then uses netifd
 `set_data` and fw4 reload to publish DNAT. The ucode merge changes only the
-selected firewall entry, preserving other interface data. `map.sh` follows the
-same reservation-before-publication order when rebuilding an interface.
+selected firewall entry, preserving other interface data. `jpipoe.sh` follows
+the same reservation-before-publication order when rebuilding an interface.
 
 Deletion withdraws DNAT before releasing the saved reservation. An unconfirmed
 rollback retains saved state/reservations and reports possible active access;
@@ -587,8 +589,9 @@ jp-ipoe-setup forward_remove cfg012345
 # For IPv6, use the full jp_ipoe6_* ID from forward_list.
 ```
 
-If another package replaced the MAP handler, reinstall the bundled copy with
-`/usr/libexec/jp-ipoe-install-map` before applying IPoE again.
+`ubus call network get_proto_handlers` lists `jpipoe` once netifd has loaded
+the handler. Apply or `jp-ipoe-setup start` restarts the network service once
+when it has not.
 
 ## Tests
 

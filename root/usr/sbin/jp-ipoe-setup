@@ -9,7 +9,7 @@
 #   jp-ipoe-setup apply | apply_repair - Detached start/repair for LuCI (poll apply_status)
 #   jp-ipoe-setup apply_status - Print the detached run log; ends with JP_IPOE_APPLY_RC=<n>
 #   jp-ipoe-setup stop    - Remove IPoE interfaces
-#   jp-ipoe-setup uninstall - Package-only stop, wait for teardown and restore handler
+#   jp-ipoe-setup uninstall - Package-only stop, wait for teardown and SNAT cleanup
 #   jp-ipoe-setup boot    - Run boot-time IPoE startup recovery
 #   jp-ipoe-setup status  - Print current status as JSON
 #
@@ -26,12 +26,16 @@ NETIFD_STATE="/var/run/jp-ipoe-netifd"
 PPPOE_FALLBACK_METRIC="200"
 MAPE_MTU="1460"
 JP_IPOE_INFO_HELPER="/usr/libexec/jp-ipoe-info"
+# netifd protocol of the managed MAP-E section.
+JP_IPOE_PROTO="jpipoe"
+JP_IPOE_PROTO_HANDLER="/lib/netifd/proto/jpipoe.sh"
+PROTO_LOAD_TIMEOUT="30"
 WAN6_INITIAL_WAIT_TIMEOUT="30"
 WAN6_RECOVERY_WAIT_TIMEOUT="30"
 WAN6_RECOVERY_ATTEMPTS="3"
 WAN6_IPV6_POLL_INTERVAL="2"
 IFACE_DOWN_WAIT_TIMEOUT="4"
-# Covers map.sh's CE address DAD wait (JP_IPOE_CE_DAD_WAIT, 15s) plus setup.
+# Covers jpipoe.sh's CE address DAD wait (JP_IPOE_CE_DAD_WAIT, 15s) plus setup.
 MAPE_UP_WAIT_TIMEOUT="30"
 UNINSTALL_WAIT_TIMEOUT="30"
 IFACE_STATE_POLL_INTERVAL="1"
@@ -507,8 +511,7 @@ setup_mape() {
 	local auto_start=""
 	[ "$JP_IPOE_ENABLED" != 1 ] || auto_start=0
 	jp_ipoe_uci_set_or_delete_option network "$mape_iface" auto "$auto_start" || return 1
-	uci set network."$mape_iface".proto=map || return 1
-	uci set network."$mape_iface".maptype=map-e || return 1
+	uci set network."$mape_iface".proto="$JP_IPOE_PROTO" || return 1
 	uci set network."$mape_iface".peeraddr="$br_addr" || return 1
 	uci set network."$mape_iface".tunlink="$wan6_iface" || return 1
 	uci set network."$mape_iface".encaplimit=ignore || return 1
@@ -932,14 +935,44 @@ restart_wan6_interface() {
 	ifup "$wan6_iface" 2>/dev/null
 }
 
-# Install the bundled handler when the live one is missing or differs.
-apply_map_protocol() {
-	cmp -s /lib/netifd/proto/map.sh /usr/share/jp-ipoe/map.sh && return 0
-	log "Patched MAP-E protocol script is missing or outdated; installing it now."
-	sh /usr/libexec/jp-ipoe-install-map || {
-		log_err "Failed to install patched MAP-E protocol script."
+# 0 when netifd knows the jpipoe protocol, 1 when it does not, 2 when netifd
+# does not answer. netifd reads protocol handlers only when it starts.
+jpipoe_protocol_state() {
+	local handlers
+	handlers="$(ubus call network get_proto_handlers 2>/dev/null)" || return 2
+	[ -n "$(printf '%s\n' "$handlers" | jsonfilter -e "@.$JP_IPOE_PROTO" 2>/dev/null)" ] || return 1
+}
+
+# Right after a package install without a reboot, netifd has not loaded
+# jpipoe; a reload does not rescan handlers. Restart it once, after
+# validation and before any managed state is written (boot checks before
+# stopping PPPoE). At boot netifd has already loaded it.
+ensure_jpipoe_protocol() {
+	local rc=0 waited=0
+	jpipoe_protocol_state || rc=$?
+	[ "$rc" != 0 ] || return 0
+	if [ "$rc" != 1 ]; then
+		log_err "netifd is not responding; cannot check the $JP_IPOE_PROTO protocol handler."
+		return 1
+	fi
+	[ -f "$JP_IPOE_PROTO_HANDLER" ] || {
+		log_err "Protocol handler $JP_IPOE_PROTO_HANDLER is missing; reinstall luci-app-jp-ipoe."
 		return 1
 	}
+	log "netifd has not loaded the $JP_IPOE_PROTO protocol handler; restarting the network service once."
+	# The new netifd instance is not a crash that WAN6 hotplug should recover.
+	rm -f "$NETIFD_STATE" || return 1
+	/etc/init.d/network restart || {
+		log_err "Failed to restart the network service."
+		return 1
+	}
+	while [ "$waited" -lt "$PROTO_LOAD_TIMEOUT" ]; do
+		jpipoe_protocol_state && return 0
+		sleep 1
+		waited=$((waited + 1))
+	done
+	log_err "netifd did not load the $JP_IPOE_PROTO protocol handler after restarting the network service."
+	return 1
 }
 
 # Configure DHCPv6 / Router Advertisement Relay
@@ -1056,7 +1089,7 @@ remove_mape_config() {
 	tunlink="$(uci -q get network."$mape_iface".tunlink 2>/dev/null)"
 
 	if [ "$JP_IPOE_CREATED_MAPE" = "$mape_iface" ] ||
-		{ [ "$proto" = "map" ] && [ "$tunlink" = "$WAN6_IFACE" ]; }; then
+		{ [ "$proto" = "$JP_IPOE_PROTO" ] && [ "$tunlink" = "$WAN6_IFACE" ]; }; then
 		uci delete network."$mape_iface" || return 1
 		uci commit network || return 1
 		JP_IPOE_CREATED_MAPE=""
@@ -1114,7 +1147,7 @@ fail_start() {
 # Names alone do not confer ownership. Reuse only a DHCPv6 uplink and a
 # matching MAP-E section; never convert LAN, PPPoE or an unrelated tunnel.
 validate_interface_roles() {
-	local iface kind proto maptype tunlink
+	local iface kind proto tunlink
 	for iface in "$WAN6_IFACE" "$MAPE_IFACE"; do
 		case "$iface" in
 			''|lan|*[!a-zA-Z0-9_]*) log_err "Unsafe managed interface name: $iface"; return 1 ;;
@@ -1122,6 +1155,11 @@ validate_interface_roles() {
 	done
 	[ "$WAN6_IFACE" != "$MAPE_IFACE" ] || {
 		log_err "WAN6 and MAP-E interface names must differ."
+		return 1
+	}
+	# Linux IFNAMSIZ includes the terminator; reserve four bytes for "map-".
+	[ "${#MAPE_IFACE}" -le 11 ] || {
+		log_err "MAP-E interface name must be at most 11 characters (map- prefix)."
 		return 1
 	}
 	config_load network || { log_err "Cannot read network configuration."; return 1; }
@@ -1134,27 +1172,19 @@ validate_interface_roles() {
 	config_get kind "$MAPE_IFACE" TYPE ""
 	[ -n "$kind" ] || return 0
 	config_get proto "$MAPE_IFACE" proto ""
-	config_get maptype "$MAPE_IFACE" maptype ""
 	config_get tunlink "$MAPE_IFACE" tunlink ""
-	[ "$kind" = interface ] && [ "$proto" = map ] &&
-		[ "$maptype" = map-e ] && [ "$tunlink" = "$WAN6_IFACE" ] || {
+	[ "$kind" = interface ] && [ "$proto" = "$JP_IPOE_PROTO" ] &&
+		[ "$tunlink" = "$WAN6_IFACE" ] || {
 		log_err "Interface $MAPE_IFACE is not a matching MAP-E interface; refusing to take ownership."
 		return 1
 	}
 }
 
 validate_config() {
-	local port pppoe_split_sec stats_out
+	local port pppoe_split_sec
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
-		return 1
-	}
-
-	# Linux IFNAMSIZ includes the terminator; reserve four bytes for "map-".
-	# Keep this out of the ownership guard so Stop can clean up older setups.
-	[ "${#MAPE_IFACE}" -le 11 ] || {
-		log_err "MAP-E interface name must be at most 11 characters (map- prefix)."
 		return 1
 	}
 
@@ -1178,12 +1208,8 @@ validate_config() {
 		nft) ;;
 		kmod)
 			if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-				! stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
+				! mape-snat-ctl stats >/dev/null 2>&1; then
 				log_err "SNAT backend 'kmod' requires kmod-mape-snat (loaded) and mape-snat-ctl."
-				return 1
-			fi
-			if [ "$SNAT_EIM" = 1 ] && ! printf '%s\n' "$stats_out" | grep -q '^eim_hits='; then
-				log_err "UDP Endpoint-Independent Mapping requires kmod-mape-snat and mape-snat-ctl 0.2.0 or later (reload the module or reboot after upgrading)."
 				return 1
 			fi
 			;;
@@ -1399,7 +1425,7 @@ run_start_pipeline() {
 		return 1
 	}
 
-	apply_map_protocol || return 1
+	ensure_jpipoe_protocol || return 1
 
 	apply_network_config || {
 		fail_start "Network interface setup failed."
@@ -1464,10 +1490,6 @@ configuration_is_current() (
 	# A probe that falls back to the full pipeline is not an error.
 	log() { :; }; log_err() { :; }
 	validate_config || return 1
-	cmp -s /lib/netifd/proto/map.sh /usr/share/jp-ipoe/map.sh || return 1
-	# Stock map-8 may have run during an upgrade before postinst repatched it.
-	[ ! -e "/var/run/map-portsets/map-$MAPE_IFACE.nft" ] &&
-		[ ! -e "/var/run/map-portsets/chains/map-$MAPE_IFACE.nft" ] || return 1
 	# Pending external edits do not prove the running services received them.
 	for package in network firewall dhcp; do
 		changes="$(uci changes "$package")" && [ -z "$changes" ] || return 1
@@ -1488,8 +1510,7 @@ configuration_is_current() (
 		option_matches "$key" "$value" || return 1
 	done <<EOF
 network.$MAPE_IFACE interface
-network.$MAPE_IFACE.proto map
-network.$MAPE_IFACE.maptype map-e
+network.$MAPE_IFACE.proto $JP_IPOE_PROTO
 network.$MAPE_IFACE.peeraddr $peer
 network.$MAPE_IFACE.tunlink $WAN6_IFACE
 network.$MAPE_IFACE.encaplimit ignore
@@ -1503,8 +1524,6 @@ network.$MAPE_IFACE.ealen $EALEN
 network.$MAPE_IFACE.psidlen $PSIDLEN
 network.$MAPE_IFACE.offset $OFFSET
 EOF
-	# An opaque custom rule/PSID bypasses these bounds; do not guess equivalence.
-	option_matches "network.$MAPE_IFACE.rule" "" && option_matches "network.$MAPE_IFACE.psid" "" || return 1
 	wan_zone="$(resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE")" || return 1
 	networks="$(get_firewall_zone_networks "$wan_zone")"
 	list_contains networks "$WAN6_IFACE" && list_contains networks "$MAPE_IFACE" || return 1
@@ -1640,7 +1659,6 @@ wait_for_auto_prefix() {
 # delegated prefix. Do not tear down a working tunnel on an unknown prefix.
 refresh_auto_prefix() {
 	local live="$1" instance="$2"
-	option_matches "network.$MAPE_IFACE.rule" "" && option_matches "network.$MAPE_IFACE.psid" "" || return 1
 	apply_auto_params "$live" || return 1
 	[ -n "$BR_ADDR" ] || { log_err "No BR available for the new WAN6 prefix."; return 1; }
 	[ "$(boot_address_prefix)" = "$live" ] && [ "$(netifd_instance)" = "$instance" ] || return 1
@@ -1695,10 +1713,10 @@ cmd_resume_mape() {
 	state="$(printf '%s\n' "$status" | jsonfilter -e '@.proto' -e '@.up' -e '@.pending' -e '@.autostart' 2>/dev/null)" || return 0
 	if [ "$current" = "$previous" ]; then
 		# An explicit ifdown clears autostart. Do not override it.
-		[ "$state" = "$(printf 'map\ntrue\nfalse\ntrue')" ] ||
-			[ "$state" = "$(printf 'map\nfalse\nfalse\ntrue')" ] || return 0
+		[ "$state" = "$(printf '%s\ntrue\nfalse\ntrue' "$JP_IPOE_PROTO")" ] ||
+			[ "$state" = "$(printf '%s\nfalse\nfalse\ntrue' "$JP_IPOE_PROTO")" ] || return 0
 	else
-		[ "$state" = "$(printf 'map\nfalse\nfalse\nfalse')" ] || return 0
+		[ "$state" = "$(printf '%s\nfalse\nfalse\nfalse' "$JP_IPOE_PROTO")" ] || return 0
 	fi
 	[ -z "$(printf '%s\n' "$status" | jsonfilter -e '@.errors[0]' 2>/dev/null)" ] || return 0
 	live="$(boot_address_prefix)" || return 0
@@ -1861,7 +1879,6 @@ cmd_uninstall() {
 			rc=1
 		fi
 	fi
-	sh /usr/libexec/jp-ipoe-install-map restore || rc=1
 	return "$rc"
 }
 
@@ -1874,7 +1891,10 @@ cmd_repair() {
 cmd_boot() {
 	local JP_IPOE_BOOT_WAN6=""
 	cmd_stop boot || return 1
-	boot_restart_and_start && return 0
+	# Before PPPoE is stopped (cmd_stop has only checked roles): a network
+	# restart would bring it back up behind run_locked. At boot netifd has
+	# normally loaded jpipoe already, so this is a no-op.
+	ensure_jpipoe_protocol && boot_restart_and_start && return 0
 	# An early failure may precede the normal start rollback.
 	[ -z "$JP_IPOE_BOOT_WAN6" ] || remove_managed_wan6_state || log_err "Failed to clear retained WAN6 prefix."
 	return 1
