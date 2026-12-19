@@ -15,8 +15,8 @@ firmware images; the SDK instructions below are for build checks.
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
 checks, executes `tests/snat-collision.py`, `tests/mss-clamp.sh` and
 `tests/pppoe-return.sh` in isolated Linux network namespaces, and calls
-`openwrt-mape-snat`'s KVM VM workflow to test `tests/snat-backend-switch.py`
-with `REQUIRE_EIM=1`. For manual package builds, use an SDK matching the target
+`openwrt-mape-snat`'s KVM VM workflow to test `tests/snat-backend-switch.py`.
+For manual package builds, use an SDK matching the target
 firmware and configured package feeds. The supported runtime baseline is OpenWrt
 25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
 that optional modules or userspace tools are present.
@@ -675,7 +675,7 @@ firewall enforcement, and strict `rp_filter=1` with `src_valid_mark=1`.
 `python3 tests/snat-backend-switch.py --ctl /path/to/mape-snat-ctl` needs a
 kernel with `mape_snat.ko` loaded (and `CONFIG_NFT_NUMGEN`), so it prints SKIP
 on a plain host. It runs the real helper's apply nft → kmod → nft (including the
-UDP EIM toggle when `REQUIRE_EIM=1` is set) and teardown in three namespaces.
+UDP EIM toggle) and teardown in three namespaces.
 After each switch, a connection opened earlier must keep its mapped port, and
 new connections must use the configured backend: mape_snat's `selected` counter
 counts every new flow the module maps and none that nft maps. It also checks
@@ -683,7 +683,7 @@ that a kernel policy installed beside the priority-0 `jpipoe_<cfg>` table maps
 no new flow, which is why the switch fails unless the table is confirmed gone.
 `openwrt-mape-snat`'s `make vm-test` runs it in a KVM guest when `JP_IPOE_DIR`
 points at this checkout, and CI calls `openwrt-mape-snat`'s `vm-test.yml`
-reusable workflow with `REQUIRE_EIM=1`.
+reusable workflow.
 
 ## Validation scope
 
