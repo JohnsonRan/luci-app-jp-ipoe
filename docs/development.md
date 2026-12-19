@@ -209,9 +209,10 @@ commands do not create interfaces.
 
 `validate_interface_roles()` rejects unsafe/equal names, LAN, an existing WAN6
 that is not a DHCPv6 interface, and a MAP name already used by an unrelated
-section/protocol/tunnel. An existing MAP section must use `map-e` and link to
-the selected WAN6. Start and Stop both permit a missing WAN6. These checks intentionally refuse ambiguous legacy partial state
-rather than guessing ownership.
+section/protocol/tunnel, or longer than 11 characters (the `map-` device name
+must fit IFNAMSIZ). An existing MAP section must use `jpipoe` and link to the
+selected WAN6. Start and Stop both permit a missing WAN6. These checks
+intentionally refuse ambiguous partial state rather than guessing ownership.
 
 Firewall selection is read-only until ownership is validated. Prefer WAN6's
 existing unique zone, then the `wan` network's zone, then a uniquely named

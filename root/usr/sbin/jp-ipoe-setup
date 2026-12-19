@@ -1157,6 +1157,11 @@ validate_interface_roles() {
 		log_err "WAN6 and MAP-E interface names must differ."
 		return 1
 	}
+	# Linux IFNAMSIZ includes the terminator; reserve four bytes for "map-".
+	[ "${#MAPE_IFACE}" -le 11 ] || {
+		log_err "MAP-E interface name must be at most 11 characters (map- prefix)."
+		return 1
+	}
 	config_load network || { log_err "Cannot read network configuration."; return 1; }
 	config_get kind "$WAN6_IFACE" TYPE ""
 	config_get proto "$WAN6_IFACE" proto ""
@@ -1180,13 +1185,6 @@ validate_config() {
 
 	[ -n "$WAN_DEVICE" ] || {
 		log_err "WAN physical device is not configured."
-		return 1
-	}
-
-	# Linux IFNAMSIZ includes the terminator; reserve four bytes for "map-".
-	# Keep this out of the ownership guard so Stop can clean up older setups.
-	[ "${#MAPE_IFACE}" -le 11 ] || {
-		log_err "MAP-E interface name must be at most 11 characters (map- prefix)."
 		return 1
 	}
 

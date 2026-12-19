@@ -2141,15 +2141,15 @@ cmd_start 2>/dev/null && fail unchanged-hid-failure
 exit 0
 `, tuningSetup);
 
-  run('MAP device name: reserve four bytes for map- without blocking cleanup', `
+  run('MAP device name: reserve four bytes for map-', `
 WAN_DEVICE=eth0; AUTO=1; WAN6_IFACE=wan6
 resolve_ipoe_firewall_zone() { echo wan; }
 MAPE_IFACE=abcdefghijk
 validate_config || fail rejected-15-byte-name
 for MAPE_IFACE in abcdefghijkl abcdefghijklm; do
- validate_config 2>"$TEST_TMP/name-err" && fail accepted-long-name
+ validate_interface_roles 2>"$TEST_TMP/name-err" && fail accepted-long-name
  grep -q '^ERROR: .*11 characters' "$TEST_TMP/name-err" || fail missing-diagnostic
- validate_interface_roles || fail cannot-clean-legacy-name
+ validate_config 2>/dev/null && fail config-accepted-long-name
 done
 exit 0
 `, setup);
