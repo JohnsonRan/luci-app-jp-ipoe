@@ -3455,7 +3455,7 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.equal(eimNoCounters.text, 'Enabled');
   assert.equal(eimNoCounters.ok, true);
   assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '0' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '' } }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '' } }).text, 'Disabled');
   assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '' } }).text, 'Unavailable');
   assert.equal(snatField('s-snat-selected').get(kmodData).text, '42');
   assert.equal(snatField('s-snat-extended').get(kmodData).text, '5');

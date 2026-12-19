@@ -432,14 +432,13 @@ return view.extend({
 			} },
 			{ id: 's-snat-eim', group: 'snat', label: _('UDP Endpoint-Independent Mapping'), get: function(d) {
 				var eim = (d.mape_snat || {}).eim_udp;
-				var hits = num(d.mape_snat, 'eim_hits');
 				if (eim === '1') {
-					var active = num(d.mape_snat, 'eim_active'), misses = num(d.mape_snat, 'eim_misses'), conflicts = num(d.mape_snat, 'eim_conflicts');
+					var active = num(d.mape_snat, 'eim_active'), hits = num(d.mape_snat, 'eim_hits'), misses = num(d.mape_snat, 'eim_misses'), conflicts = num(d.mape_snat, 'eim_conflicts');
 					return active !== null && hits !== null && misses !== null && conflicts !== null
 						? { text: fmt(_('Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)'), active, hits, misses, conflicts), ok: true }
 						: { text: _('Enabled'), ok: true };
 				}
-				if (eim === '0' && hits !== null)
+				if (eim === '0')
 					return { text: _('Disabled') };
 				return { text: _('Unavailable') };
 			} },
