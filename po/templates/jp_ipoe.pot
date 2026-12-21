@@ -748,6 +748,19 @@ msgstr ""
 msgid "UDP Endpoint-Independent Mapping"
 msgstr ""
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
+msgid "TCP ECMP Optimization"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:450
+msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
+msgid "Passively time TCP handshakes to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+msgstr ""
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"
 msgstr ""

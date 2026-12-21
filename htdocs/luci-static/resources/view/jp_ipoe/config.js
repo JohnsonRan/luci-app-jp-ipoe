@@ -442,6 +442,18 @@ return view.extend({
 					return { text: _('Disabled') };
 				return { text: _('Unavailable') };
 			} },
+			{ id: 's-snat-ecmp', group: 'snat', label: _('TCP ECMP Optimization'), get: function(d) {
+				var ecmp = (d.mape_snat || {}).ecmp_tcp;
+				if (ecmp === '1') {
+					var dsts = num(d.mape_snat, 'ecmp_dsts_active'), hits = num(d.mape_snat, 'ecmp_hits'), explores = num(d.mape_snat, 'ecmp_explores'), samples = num(d.mape_snat, 'ecmp_samples');
+					return dsts !== null && hits !== null && explores !== null && samples !== null
+						? { text: fmt(_('Enabled (targets: %d, hits: %d, explores: %d, samples: %d)'), dsts, hits, explores, samples), ok: true }
+						: { text: _('Enabled'), ok: true };
+				}
+				if (ecmp === '0')
+					return { text: _('Disabled') };
+				return { text: _('Unavailable') };
+			} },
 			{ id: 's-snat-selected', group: 'snat', label: _('Mapped Connections'), get: function(d) { return snatCounter(d, 'selected'); } },
 			{ id: 's-snat-extended', group: 'snat', label: _('Extended Searches'), get: function(d) { return snatCounter(d, 'extended'); } },
 			{ id: 's-snat-failed', group: 'snat', label: _('Failed Allocations'), get: function(d) {
@@ -582,6 +594,11 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'snat_eim', _('UDP Endpoint-Independent Mapping'), _('Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Takes effect on Apply without restarting MAP-E.'));
+		o.depends('snat_backend', 'kmod');
+		o.default = o.disabled;
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'snat_ecmp', _('TCP ECMP Optimization'), _('Passively time TCP handshakes to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
 		o.depends('snat_backend', 'kmod');
 		o.default = o.disabled;
 		o.rmempty = false;

@@ -26,6 +26,7 @@ jp_ipoe_config_load() {
 	config_get DONT_SNAT_TO config dont_snat_to ""
 	config_get SNAT_BACKEND config snat_backend "nft"
 	config_get_bool SNAT_EIM config snat_eim "0"
+	config_get_bool SNAT_ECMP config snat_ecmp "0"
 	config_get_bool AUTO        config auto        "0"
 	config_get_bool LEGACYMAP config legacymap "1"
 	config_get_bool DHCPV6_RELAY config dhcpv6_relay "1"
