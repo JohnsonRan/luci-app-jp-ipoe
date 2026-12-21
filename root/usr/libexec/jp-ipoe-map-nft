@@ -184,7 +184,7 @@ active_backend() {
 	esac
 	get_out="$(mape-snat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
 	case " $get_out " in *" eim=udp "*) has_eim=1 ;; esac
-	case " $get_out " in *" ecmp=tcp "*) has_ecmp=1 ;; esac
+	case " $get_out " in *" ecmp=on "*) has_ecmp=1 ;; esac
 	if [ "$has_eim" = 1 ] && [ "$has_ecmp" = 1 ]; then
 		echo kmod-eim-ecmp
 	elif [ "$has_eim" = 1 ]; then
@@ -245,9 +245,9 @@ apply_rules() {
 			fi
 			if [ "$SNAT_ECMP" = 1 ]; then
 				case " $get_out " in
-					*" ecmp=tcp "*) ;;
+					*" ecmp=on "*) ;;
 					*)
-						echo "ERROR: Kernel SNAT policy for $link did not enable TCP ECMP optimization." >&2
+						echo "ERROR: Kernel SNAT policy for $link did not enable ECMP optimization." >&2
 						withdraw_kmod_behind_nft "$nft_table" "$link"
 						return 1
 						;;
