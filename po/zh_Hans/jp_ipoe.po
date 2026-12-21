@@ -757,16 +757,16 @@ msgstr "UDP 端点无关映射"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
-msgid "TCP ECMP Optimization"
-msgstr "TCP ECMP 优选"
+msgid "ECMP Optimization"
+msgstr "ECMP 优选"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:450
 msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
 msgstr "已启用（目标：%d，命中：%d，探索：%d，样本：%d）"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
-msgid "Passively time TCP handshakes to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
-msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手延迟，基于 5 分钟滑动窗口与 80/20 探索利用策略优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与 Flow Offload 和 UDP EIM 兼容。点击“应用”后无需重启 MAP-E 即可生效。"
+msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手与 UDP 首包回包延迟（涵盖 QUIC/HTTP3、WireGuard 等），按协议基于 5 分钟滑动窗口与 80/20 探索利用策略优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与 Flow Offload 和 UDP EIM 兼容。点击“应用”后无需重启 MAP-E 即可生效。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"

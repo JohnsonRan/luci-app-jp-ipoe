@@ -51,7 +51,7 @@ jp_ipoe_info_snat() {
 	local safe_cfg backend="" selected="" exhausted="" budget_miss="" active_claims=""
 	local ports="" extended="" nat_fail=""
 	local eim_udp="" eim_hits="" eim_misses="" eim_conflicts="" eim_active="" eim_evictions=""
-	local ecmp_tcp="" ecmp_hits="" ecmp_explores="" ecmp_fallbacks="" ecmp_samples="" ecmp_timeouts="" ecmp_dsts_active=""
+	local ecmp="" ecmp_hits="" ecmp_explores="" ecmp_fallbacks="" ecmp_samples="" ecmp_timeouts="" ecmp_dsts_active=""
 	local get_out="" stats_out="" line key val
 
 	safe_cfg="$(printf '%s' "$mape_iface" | tr -c 'A-Za-z0-9_' '_')"
@@ -72,8 +72,8 @@ jp_ipoe_info_snat() {
 					;;
 				eim=udp) eim_udp="1" ;;
 				eim=off) eim_udp="0" ;;
-				ecmp=tcp) ecmp_tcp="1" ;;
-				ecmp=off) ecmp_tcp="0" ;;
+				ecmp=on) ecmp="1" ;;
+				ecmp=off) ecmp="0" ;;
 			esac
 		done
 		if stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
@@ -119,7 +119,7 @@ jp_ipoe_info_snat() {
 	json_add_string eim_conflicts "$eim_conflicts"
 	json_add_string eim_active "$eim_active"
 	json_add_string eim_evictions "$eim_evictions"
-	json_add_string ecmp_tcp "$ecmp_tcp"
+	json_add_string ecmp "$ecmp"
 	json_add_string ecmp_hits "$ecmp_hits"
 	json_add_string ecmp_explores "$ecmp_explores"
 	json_add_string ecmp_fallbacks "$ecmp_fallbacks"

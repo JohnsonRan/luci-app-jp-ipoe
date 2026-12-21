@@ -442,8 +442,8 @@ return view.extend({
 					return { text: _('Disabled') };
 				return { text: _('Unavailable') };
 			} },
-			{ id: 's-snat-ecmp', group: 'snat', label: _('TCP ECMP Optimization'), get: function(d) {
-				var ecmp = (d.mape_snat || {}).ecmp_tcp;
+			{ id: 's-snat-ecmp', group: 'snat', label: _('ECMP Optimization'), get: function(d) {
+				var ecmp = (d.mape_snat || {}).ecmp;
 				if (ecmp === '1') {
 					var dsts = num(d.mape_snat, 'ecmp_dsts_active'), hits = num(d.mape_snat, 'ecmp_hits'), explores = num(d.mape_snat, 'ecmp_explores'), samples = num(d.mape_snat, 'ecmp_samples');
 					return dsts !== null && hits !== null && explores !== null && samples !== null
@@ -598,7 +598,7 @@ return view.extend({
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'snat_ecmp', _('TCP ECMP Optimization'), _('Passively time TCP handshakes to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
+		o = s.option(form.Flag, 'snat_ecmp', _('ECMP Optimization'), _('Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
 		o.depends('snat_backend', 'kmod');
 		o.default = o.disabled;
 		o.rmempty = false;

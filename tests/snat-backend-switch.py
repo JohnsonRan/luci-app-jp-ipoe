@@ -265,15 +265,15 @@ def main():
 
         lab.helper('apply', 'kmod', eim=True, ecmp=True)
         pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
-        check(pol.get('eim_udp') is True and pol.get('ecmp_tcp') is True,
-              'expected eim_udp=true and ecmp_tcp=true, got %r' % (pol,))
+        check(pol.get('eim_udp') is True and pol.get('ecmp') is True,
+              'expected eim_udp=true and ecmp=true, got %r' % (pol,))
         check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on ecmp enable')
         check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on ecmp enable')
         check(lab.new_flows() == 6, 'kmod --eim --ecmp did not map all new flows')
         lab.helper('apply', 'kmod', eim=False, ecmp=False)
         pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
-        check(pol.get('eim_udp') is False and pol.get('ecmp_tcp') is False,
-              'expected eim_udp=false and ecmp_tcp=false after disable, got %r' % (pol,))
+        check(pol.get('eim_udp') is False and pol.get('ecmp') is False,
+              'expected eim_udp=false and ecmp=false after disable, got %r' % (pol,))
         check(json.loads(lab.ctl('--json', 'stats').stdout).get('ecmp_dsts_active') == 0,
               'expected ecmp_dsts_active=0 after ECMP disable drain')
         print('PASS: kmod --ecmp toggle preserves existing flows and drains cleanly on disable')

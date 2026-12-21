@@ -1593,10 +1593,10 @@ sync_mape_autostart() {
 describe_active_snat() {
 	case "$(sh /usr/libexec/jp-ipoe-map-nft active "$MAPE_IFACE" "map-$MAPE_IFACE" 2>/dev/null)" in
 		nft) echo "nftables SNAT" ;;
-		kmod) echo "kernel module SNAT with UDP EIM off and TCP ECMP off" ;;
+		kmod) echo "kernel module SNAT with UDP EIM off and ECMP off" ;;
 		kmod-eim) echo "kernel module SNAT with UDP EIM on" ;;
-		kmod-ecmp) echo "kernel module SNAT with TCP ECMP on" ;;
-		kmod-eim-ecmp) echo "kernel module SNAT with UDP EIM on and TCP ECMP on" ;;
+		kmod-ecmp) echo "kernel module SNAT with ECMP on" ;;
+		kmod-eim-ecmp) echo "kernel module SNAT with UDP EIM on and ECMP on" ;;
 		none) echo "no SNAT" ;;
 		*) echo "an SNAT backend that could not be determined (see the Status tab)" ;;
 	esac
