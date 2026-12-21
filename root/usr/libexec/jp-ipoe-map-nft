@@ -49,6 +49,20 @@ load_snat_backend() {
 		1|on|true|yes|enabled) SNAT_EIM="1" ;;
 		*) SNAT_EIM="0" ;;
 	esac
+
+	if [ -n "${JP_IPOE_SNAT_ECMP:-}" ]; then
+		SNAT_ECMP="$JP_IPOE_SNAT_ECMP"
+	elif command -v config_load >/dev/null 2>&1 &&
+		command -v config_get_bool >/dev/null 2>&1; then
+		[ "$loaded" = 1 ] || config_load jp_ipoe
+		config_get_bool SNAT_ECMP config snat_ecmp "0"
+	else
+		SNAT_ECMP="0"
+	fi
+	case "$SNAT_ECMP" in
+		1|on|true|yes|enabled) SNAT_ECMP="1" ;;
+		*) SNAT_ECMP="0" ;;
+	esac
 }
 
 build_ranges() {
@@ -154,9 +168,10 @@ withdraw_kmod_behind_nft() {
 }
 
 # The backend that maps new connections on <link> now: nft, kmod, kmod-eim,
-# none or unknown. The nft table wins while it exists (priority 0 < 90).
+# kmod-ecmp, kmod-eim-ecmp, none or unknown. The nft table wins while it exists
+# (priority 0 < 90).
 active_backend() {
-	local get_out
+	local get_out has_eim=0 has_ecmp=0
 	nft_table_state "$(table_name "$1")"
 	case $? in
 		0) echo nft; return 0 ;;
@@ -168,10 +183,17 @@ active_backend() {
 		2) echo unknown; return 0 ;;
 	esac
 	get_out="$(mape-snat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
-	case " $get_out " in
-		*" eim=udp "*) echo kmod-eim ;;
-		*) echo kmod ;;
-	esac
+	case " $get_out " in *" eim=udp "*) has_eim=1 ;; esac
+	case " $get_out " in *" ecmp=tcp "*) has_ecmp=1 ;; esac
+	if [ "$has_eim" = 1 ] && [ "$has_ecmp" = 1 ]; then
+		echo kmod-eim-ecmp
+	elif [ "$has_eim" = 1 ]; then
+		echo kmod-eim
+	elif [ "$has_ecmp" = 1 ]; then
+		echo kmod-ecmp
+	else
+		echo kmod
+	fi
 }
 
 apply_rules() {
@@ -204,20 +226,33 @@ apply_rules() {
 		set -- set --ifname "$link" --ip "$snat_ip" --ports "$portsets"
 		[ -n "$DONT_SNAT_TO" ] && set -- "$@" --reserve "$DONT_SNAT_TO"
 		[ "$SNAT_EIM" = 1 ] && set -- "$@" --eim
+		[ "$SNAT_ECMP" = 1 ] && set -- "$@" --ecmp
 		mape-snat-ctl "$@" >/dev/null || {
 			echo "ERROR: mape-snat-ctl could not set the kernel SNAT policy for $link." >&2
 			return 1
 		}
-		if [ "$SNAT_EIM" = 1 ]; then
+		if [ "$SNAT_EIM" = 1 ] || [ "$SNAT_ECMP" = 1 ]; then
 			get_out="$(mape-snat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
-			case " $get_out " in
-				*" eim=udp "*) ;;
-				*)
-					echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping." >&2
-					withdraw_kmod_behind_nft "$nft_table" "$link"
-					return 1
-					;;
-			esac
+			if [ "$SNAT_EIM" = 1 ]; then
+				case " $get_out " in
+					*" eim=udp "*) ;;
+					*)
+						echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping." >&2
+						withdraw_kmod_behind_nft "$nft_table" "$link"
+						return 1
+						;;
+				esac
+			fi
+			if [ "$SNAT_ECMP" = 1 ]; then
+				case " $get_out " in
+					*" ecmp=tcp "*) ;;
+					*)
+						echo "ERROR: Kernel SNAT policy for $link did not enable TCP ECMP optimization." >&2
+						withdraw_kmod_behind_nft "$nft_table" "$link"
+						return 1
+						;;
+				esac
+			fi
 		fi
 		# mape_snat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
 		# priority-0 nft table only after the kernel policy is active. While

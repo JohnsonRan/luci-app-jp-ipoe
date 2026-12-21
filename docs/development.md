@@ -385,18 +385,18 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-mape-snat` +
 `jpipoe_<cfg>`'s `0`) via `mape-snat-ctl set` before removing any existing
 `jpipoe_<cfg>` table, and conversely installs `jpipoe_<cfg>` before calling
 `mape-snat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
-When `snat_eim` is enabled (`1`) alongside `'kmod'`, `jp-ipoe-map-nft` passes
-`--eim` to `mape-snat-ctl set`, then verifies `mape-snat-ctl get --ifname`
-reports `eim=udp` before removing any existing `jpipoe_<cfg>` table.
-The switch is not a transaction. If the new policy cannot be kept (the EIM
+When `snat_eim` or `snat_ecmp` is enabled (`1`) alongside `'kmod'`, `jp-ipoe-map-nft` passes
+`--eim` / `--ecmp` to `mape-snat-ctl set`, then verifies `mape-snat-ctl get --ifname`
+reports `eim=udp` / `ecmp=tcp` before removing any existing `jpipoe_<cfg>` table.
+The switch is not a transaction. If the new policy cannot be kept (the EIM/ECMP
 readback fails, or the `jpipoe_<cfg>` table cannot be removed) and that table is
 confirmed present, the helper withdraws the policy: the table still maps every new
 connection first, so this leaves no gap and restores the previous nft-only state.
 With no table, or an unreadable nft state, the policy may be the only SNAT and
 stays. A failed `nft -f` leaves the previous rules in place.
-Changing `snat_eim` takes effect hot via `refresh_snat_reservations` without
-restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` from `mape-snat-ctl get`
-and `eim_*` counters from `mape-snat-ctl stats` for the Status tab. If
+Changing `snat_eim` or `snat_ecmp` takes effect hot via `refresh_snat_reservations` without
+restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` and `ecmp=tcp|off` from `mape-snat-ctl get`
+and `eim_*` / `ecmp_*` counters from `mape-snat-ctl stats` for the Status tab. If
 `mape-snat-ctl` is missing or the module is not loaded, `validate_config` and
 `apply_rules` abort before changing live state.
 

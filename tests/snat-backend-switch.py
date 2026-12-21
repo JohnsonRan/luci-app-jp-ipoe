@@ -164,12 +164,12 @@ class Lab:
         check(res['ok'], 'client %s failed: %s' % (req, res.get('error')))
         return res['out']
 
-    def helper(self, action, backend='', eim=False, expect_fail=False):
+    def helper(self, action, backend='', eim=False, ecmp=False, expect_fail=False):
         call = ("apply_rules test map-test %s '%s'" % (PUBLIC, PORTSETS)
                 if action == 'apply' else 'teardown_rules test')
         script = (self.functions +
-                  '\nJP_IPOE_SNAT_BACKEND=%s\nJP_IPOE_SNAT_EIM=%s\n%s\n' %
-                  (backend, '1' if eim else '0', call))
+                  '\nJP_IPOE_SNAT_BACKEND=%s\nJP_IPOE_SNAT_EIM=%s\nJP_IPOE_SNAT_ECMP=%s\n%s\n' %
+                  (backend, '1' if eim else '0', '1' if ecmp else '0', call))
         res = subprocess.run(['ip', 'netns', 'exec', self.router, 'sh', '-s'], input=script,
                              text=True, capture_output=True, timeout=30, env=self.env)
         if expect_fail:
@@ -262,6 +262,21 @@ def main():
         check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eim disable')
         check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eim disable')
         print('PASS: kmod --eim toggle preserves existing flows and keeps one public UDP port across destinations')
+
+        lab.helper('apply', 'kmod', eim=True, ecmp=True)
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eim_udp') is True and pol.get('ecmp_tcp') is True,
+              'expected eim_udp=true and ecmp_tcp=true, got %r' % (pol,))
+        check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on ecmp enable')
+        check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on ecmp enable')
+        check(lab.new_flows() == 6, 'kmod --eim --ecmp did not map all new flows')
+        lab.helper('apply', 'kmod', eim=False, ecmp=False)
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eim_udp') is False and pol.get('ecmp_tcp') is False,
+              'expected eim_udp=false and ecmp_tcp=false after disable, got %r' % (pol,))
+        check(json.loads(lab.ctl('--json', 'stats').stdout).get('ecmp_dsts_active') == 0,
+              'expected ecmp_dsts_active=0 after ECMP disable drain')
+        print('PASS: kmod --ecmp toggle preserves existing flows and drains cleanly on disable')
 
         lab.helper('apply', 'nft')
         check(lab.state() == (True, False), 'nft switchback state %s' % (lab.state(),))

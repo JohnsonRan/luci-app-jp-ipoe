@@ -755,6 +755,19 @@ msgstr "即使设置没有变化，也会保存设置并重新执行完整的配
 msgid "UDP Endpoint-Independent Mapping"
 msgstr "UDP 端点无关映射"
 
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
+msgid "TCP ECMP Optimization"
+msgstr "TCP ECMP 优选"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:450
+msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
+msgstr "已启用（目标：%d，命中：%d，探索：%d，样本：%d）"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
+msgid "Passively time TCP handshakes to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手延迟，基于 5 分钟滑动窗口与 80/20 探索利用策略优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与 Flow Offload 和 UDP EIM 兼容。点击“应用”后无需重启 MAP-E 即可生效。"
+
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"
 msgstr "保留在 MAP-E 上的 UDP 端口"
