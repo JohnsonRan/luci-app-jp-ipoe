@@ -757,8 +757,8 @@ msgstr ""
 msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
 msgstr ""
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
-msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:601
+msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599

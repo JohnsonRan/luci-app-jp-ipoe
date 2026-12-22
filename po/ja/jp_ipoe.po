@@ -764,9 +764,9 @@ msgstr "ECMP 最適化"
 msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
 msgstr "有効（対象: %d、ヒット: %d、探索: %d、サンプル: %d）"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
-msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
-msgstr "高遅延の宛先（50 ms 以上）への TCP ハンドシェイクおよび初回 UDP 応答遅延（QUIC/HTTP3・WireGuard 等）を受動的に計測し、プロトコル別に 5 分間のスライディングウィンドウと 80/20 の探索・活用戦略でより高速な MAP-E パブリックポートを優先選択します。追加のプローブ通信は発生せず、フローオフロードや UDP EIM と併用できます。適用時に MAP-E を再起動せず反映されます。"
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:601
+msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+msgstr "高遅延の宛先（50 ms 以上）への TCP ハンドシェイクおよび初回 UDP 応答遅延（QUIC/HTTP3・WireGuard 等）を受動的に計測し、プロトコル別に 30 分間のスライディングウィンドウと適応的な活用・探索戦略（ウォームアップ後は 80% 活用）でより高速な MAP-E パブリックポートを優先選択します。追加のプローブ通信は発生せず、ソフトウェアフローオフロードや UDP EIM と併用できます。適用時に MAP-E を再起動せず反映されます。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"
