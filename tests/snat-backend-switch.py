@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Live nft <-> kmod SNAT backend switch (Linux root, iproute2, nft, Python 3,
-mape_snat.ko loaded and mape-snat-ctl).
+psnat.ko loaded and psnat-ctl).
 
-sudo python3 tests/snat-backend-switch.py --ctl /path/to/mape-snat-ctl
+sudo python3 tests/snat-backend-switch.py --ctl /path/to/psnat-ctl
 
 Runs the real jp-ipoe-map-nft apply/teardown (configuration helpers stubbed)
 against the real kernel in three temporary namespaces (lan -> router -> wan).
 After each switch, a connection opened earlier must keep its mapping, and
-new connections must take the configured backend. mape_snat's "selected"
+new connections must take the configured backend. psnat's "selected"
 counter tells the two apart: it counts every new flow the module maps and
 none that nft maps. It also shows why Apply must not trust "the kernel policy
 exists" alone: while the priority-0 nft table exists, nft still maps every
@@ -179,7 +179,7 @@ class Lab:
         return res
 
     def ctl(self, *args, check_rc=True):
-        return subprocess.run(['ip', 'netns', 'exec', self.router, 'mape-snat-ctl', *args],
+        return subprocess.run(['ip', 'netns', 'exec', self.router, 'psnat-ctl', *args],
                               text=True, capture_output=True, timeout=30, env=self.env,
                               check=check_rc)
 
@@ -193,7 +193,7 @@ class Lab:
                 any(p.get('ifname') == 'map-test' for p in policies))
 
     def new_flows(self):
-        """Map 4 UDP + 2 TCP new flows; return how many mape_snat selected."""
+        """Map 4 UDP + 2 TCP new flows; return how many psnat selected."""
         before = self.selected()
         mapped = self.call(op='new_udp', n=4) + self.call(op='new_tcp', n=2)
         for peer in mapped:
@@ -211,13 +211,13 @@ class Lab:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--helper', type=Path, default=ROOT / 'root/usr/libexec/jp-ipoe-map-nft')
-    parser.add_argument('--ctl', default=shutil.which('mape-snat-ctl'))
+    parser.add_argument('--ctl', default=shutil.which('psnat-ctl'))
     args = parser.parse_args()
     if not args.ctl or command(args.ctl, 'stats', check_rc=False).returncode == 2:
-        print('SKIP: mape_snat module or mape-snat-ctl is not available')
+        print('SKIP: psnat module or psnat-ctl is not available')
         return 0
     ctl_dir = os.path.dirname(os.path.abspath(args.ctl))
-    check(os.path.basename(args.ctl) == 'mape-snat-ctl', '--ctl must be named mape-snat-ctl')
+    check(os.path.basename(args.ctl) == 'psnat-ctl', '--ctl must be named psnat-ctl')
 
     lab = Lab(args.helper, ctl_dir)
     try:
@@ -225,13 +225,13 @@ def main():
         lab.helper('apply', 'nft')
         check(lab.state() == (True, False), 'nft apply state %s' % (lab.state(),))
         a = lab.call(op='hold', name='a')
-        check(lab.new_flows() == 0, 'nft backend: mape_snat mapped new flows')
-        print('PASS: nft backend maps new flows; mape_snat stays idle')
+        check(lab.new_flows() == 0, 'nft backend: psnat mapped new flows')
+        print('PASS: nft backend maps new flows; psnat stays idle')
 
         lab.helper('apply', 'kmod')
         check(lab.state() == (False, True), 'kmod switch state %s' % (lab.state(),))
         check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed across switch')
-        check(lab.new_flows() == 6, 'kmod backend: new flows not all mapped by mape_snat')
+        check(lab.new_flows() == 6, 'kmod backend: new flows not all mapped by psnat')
         b = lab.call(op='hold', name='b')
         print('PASS: nft -> kmod keeps the old connection and maps new flows in the module')
 
@@ -282,7 +282,7 @@ def main():
         check(lab.state() == (True, False), 'nft switchback state %s' % (lab.state(),))
         check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed across switchback')
         check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed across switchback')
-        check(lab.new_flows() == 0, 'nft switchback: mape_snat still mapped new flows')
+        check(lab.new_flows() == 0, 'nft switchback: psnat still mapped new flows')
         print('PASS: kmod -> nft keeps both old connections and maps new flows in nft')
 
         # Why Apply must confirm the table is gone: a policy alone takes nothing.

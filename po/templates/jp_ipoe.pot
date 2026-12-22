@@ -270,7 +270,7 @@ msgid "Grant access to JP IPoE (MAP-E) configuration"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:579
-msgid "How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E."
+msgid "How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-psnat and psnat-ctl. Switching takes effect on Apply without restarting MAP-E."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:782

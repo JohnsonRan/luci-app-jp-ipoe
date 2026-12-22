@@ -119,12 +119,12 @@ nft_table_state() {
 }
 
 # State of the kernel policy for an ifname: 0 present, 1 absent, 2 unknown.
-# Without mape-snat-ctl nothing here could have installed one; an unloaded
+# Without psnat-ctl nothing here could have installed one; an unloaded
 # module (exit 2) holds none. Only a successful dump proves absence.
 kmod_policy_state() {
 	local policies rc
-	command -v mape-snat-ctl >/dev/null 2>&1 || return 1
-	policies="$(mape-snat-ctl --json get 2>/dev/null)"
+	command -v psnat-ctl >/dev/null 2>&1 || return 1
+	policies="$(psnat-ctl --json get 2>/dev/null)"
 	rc=$?
 	[ "$rc" -eq 2 ] && return 1
 	[ "$rc" -eq 0 ] || return 2
@@ -150,7 +150,7 @@ remove_kmod_policy() {
 		1) return 0 ;;
 		2) return 1 ;;
 	esac
-	mape-snat-ctl del --ifname "$1" >/dev/null 2>&1 && return 0
+	psnat-ctl del --ifname "$1" >/dev/null 2>&1 && return 0
 	kmod_policy_state "$1"
 	[ $? -eq 1 ]
 }
@@ -182,7 +182,7 @@ active_backend() {
 		1) echo none; return 0 ;;
 		2) echo unknown; return 0 ;;
 	esac
-	get_out="$(mape-snat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
+	get_out="$(psnat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
 	case " $get_out " in *" eim=udp "*) has_eim=1 ;; esac
 	case " $get_out " in *" ecmp=on "*) has_ecmp=1 ;; esac
 	if [ "$has_eim" = 1 ] && [ "$has_ecmp" = 1 ]; then
@@ -217,9 +217,9 @@ apply_rules() {
 	nft_table="$(table_name "$cfg")"
 
 	if [ "$SNAT_BACKEND" = "kmod" ]; then
-		if ! command -v mape-snat-ctl >/dev/null 2>&1 ||
-			! mape-snat-ctl stats >/dev/null 2>&1; then
-			echo "ERROR: Kernel SNAT backend (kmod-mape-snat / mape-snat-ctl) is not available." >&2
+		if ! command -v psnat-ctl >/dev/null 2>&1 ||
+			! psnat-ctl stats >/dev/null 2>&1; then
+			echo "ERROR: Kernel SNAT backend (kmod-psnat / psnat-ctl) is not available." >&2
 			return 1
 		fi
 		# Positional args $1-$4 were already saved to locals and this kmod branch returns.
@@ -227,12 +227,12 @@ apply_rules() {
 		[ -n "$DONT_SNAT_TO" ] && set -- "$@" --reserve "$DONT_SNAT_TO"
 		[ "$SNAT_EIM" = 1 ] && set -- "$@" --eim
 		[ "$SNAT_ECMP" = 1 ] && set -- "$@" --ecmp
-		mape-snat-ctl "$@" >/dev/null || {
-			echo "ERROR: mape-snat-ctl could not set the kernel SNAT policy for $link." >&2
+		psnat-ctl "$@" >/dev/null || {
+			echo "ERROR: psnat-ctl could not set the kernel SNAT policy for $link." >&2
 			return 1
 		}
 		if [ "$SNAT_EIM" = 1 ] || [ "$SNAT_ECMP" = 1 ]; then
-			get_out="$(mape-snat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
+			get_out="$(psnat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
 			if [ "$SNAT_EIM" = 1 ]; then
 				case " $get_out " in
 					*" eim=udp "*) ;;
@@ -254,7 +254,7 @@ apply_rules() {
 				esac
 			fi
 		fi
-		# mape_snat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
+		# psnat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any
 		# priority-0 nft table only after the kernel policy is active. While
 		# that table exists it still translates every new connection first.
 		remove_nft_table "$nft_table" || {

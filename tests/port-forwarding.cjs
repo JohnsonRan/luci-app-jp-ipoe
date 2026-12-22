@@ -3163,7 +3163,7 @@ mkdir -p "$TEST_TMP/ctl-bin"
 CTL_DIR="$(cd "$TEST_TMP/ctl-bin" && pwd)"
 # Stateful mocks: delete really removes the object, so a failed delete can
 # be told apart from an absent one. *_RACE deletes but still reports failure.
-cat > "$TEST_TMP/ctl-bin/mape-snat-ctl" <<'CTL'
+cat > "$TEST_TMP/ctl-bin/psnat-ctl" <<'CTL'
 #!/bin/sh
 echo "CTL $*" >> "$TEST_TMP/backend-order"
 json=0
@@ -3190,7 +3190,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 CTL
-chmod +x "$TEST_TMP/ctl-bin/mape-snat-ctl"
+chmod +x "$TEST_TMP/ctl-bin/psnat-ctl"
 nft() {
   echo "NFT $*" >> "$TEST_TMP/backend-order"
   case "$1" in
@@ -3247,7 +3247,7 @@ grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-unloaded
 state nft-table
 CTL_SET_FAIL=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-set-fail
 grep -q '^NFT ' "$TEST_TMP/backend-order" && fail touched-nft-on-set-fail
-grep -q '^ERROR: mape-snat-ctl could not set the kernel SNAT policy for map-wan6mape' "$TEST_TMP/kmod-err" || fail kmod-set-fail-err
+grep -q '^ERROR: psnat-ctl could not set the kernel SNAT policy for map-wan6mape' "$TEST_TMP/kmod-err" || fail kmod-set-fail-err
 
 # active_backend: nft wins while its table exists; otherwise the kmod policy.
 state nft-table ctl-policy
@@ -3351,7 +3351,7 @@ exit 0
   run('SNAT kmod backend validation, configuration_is_current, and uninstall check', `
 mkdir -p "$TEST_TMP/ctl-bin2"
 CTL_DIR2="$(cd "$TEST_TMP/ctl-bin2" && pwd)"
-cat > "$TEST_TMP/ctl-bin2/mape-snat-ctl" <<'CTL'
+cat > "$TEST_TMP/ctl-bin2/psnat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
   stats)
@@ -3360,7 +3360,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 CTL
-chmod +x "$TEST_TMP/ctl-bin2/mape-snat-ctl"
+chmod +x "$TEST_TMP/ctl-bin2/psnat-ctl"
 find_firewall_zone() { echo uplink; }
 resolve_ipoe_firewall_zone() { echo uplink; }
 DB_jp_ipoe_config_wan_device=eth0
@@ -3389,10 +3389,10 @@ jp_ipoe_config_load
 # configuration_is_current recognizes live kmod policy when nft table is absent.
 check_snat_present() {
   nft list table inet "jpipoe_$MAPE_IFACE" >/dev/null 2>&1 ||
-    { command -v mape-snat-ctl >/dev/null 2>&1 &&
-      mape-snat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; }
+    { command -v psnat-ctl >/dev/null 2>&1 &&
+      psnat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; }
 }
-grep -Fq 'mape-snat-ctl get --ifname "map-$MAPE_IFACE"' root/usr/sbin/jp-ipoe-setup || fail setup-missing-kmod-current-check
+grep -Fq 'psnat-ctl get --ifname "map-$MAPE_IFACE"' root/usr/sbin/jp-ipoe-setup || fail setup-missing-kmod-current-check
 MAPE_IFACE=wan6mape
 nft() { [ "$1" = 'list' ] && [ "$2" = 'tables' ] && echo 'table inet fw4' || return 1; }
 PATH="$CTL_DIR2:$PATH" CTL_POL=1 check_snat_present || fail kmod-current-check
@@ -3412,7 +3412,7 @@ DB_network_wan6_TYPE=interface; DB_network_wan6_proto=dhcpv6
   const kmodStatusOut = run('status reports kmod SNAT backend and counters when active', `
 mkdir -p "$TEST_TMP/ctl-bin3"
 CTL_DIR3="$(cd "$TEST_TMP/ctl-bin3" && pwd)"
-cat > "$TEST_TMP/ctl-bin3/mape-snat-ctl" <<'CTL'
+cat > "$TEST_TMP/ctl-bin3/psnat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
   get) [ "$2 $3" = '--ifname map-wan6mape' ] &&
@@ -3424,7 +3424,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 CTL
-chmod +x "$TEST_TMP/ctl-bin3/mape-snat-ctl"
+chmod +x "$TEST_TMP/ctl-bin3/psnat-ctl"
 uci() { return 1; }
 conntrack() { return 1; }
 nft() { [ "$*" = "list table inet jpipoe_wan6mape" ] && [ "$NFT_ACTIVE" = 1 ]; }
@@ -3467,40 +3467,40 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.match(js, /form\.Flag,\s*'snat_ecmp'[\s\S]*?o\.depends\('snat_backend',\s*'kmod'\)/);
   const backendField = view.statusFields().find(f => f.id === 's-snat-backend');
   assert(backendField, 'statusFields includes s-snat-backend');
-  assert.equal(backendField.get({ snat_backend: 'kmod', mape_snat: { selected: '42', exhausted: '1' } }).text,
+  assert.equal(backendField.get({ snat_backend: 'kmod', psnat: { selected: '42', exhausted: '1' } }).text,
     'Kernel module');
   assert.equal(backendField.get({ snat_backend: 'nft' }).text, 'nftables');
   // Kernel module counters: own section, failures summed and itemised.
   const snatField = id => view.statusFields().find(f => f.id === id);
   const kmodData = { snat_backend: 'kmod', port_info: '1000-1015 2000-2015',
-    mape_snat: { ports: '30', selected: '42', extended: '5', exhausted: '1', budget_miss: '2', nat_fail: '0',
+    psnat: { ports: '30', selected: '42', extended: '5', exhausted: '1', budget_miss: '2', nat_fail: '0',
       eim_udp: '1', eim_active: '2', eim_hits: '12', eim_misses: '3', eim_conflicts: '1', eim_evictions: '0',
       ecmp: '1', ecmp_dsts_active: '3', ecmp_hits: '20', ecmp_explores: '5', ecmp_samples: '30' } };
   assert.equal(snatField('s-snat-ports').get(kmodData).text, '30 (2 reserved for port forwarding)');
   assert.equal(snatField('s-snat-ports').get({ ...kmodData, port_info: '1000-1029' }).text, '30');
-  assert.equal(snatField('s-snat-ports').get({ mape_snat: {} }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-ports').get({ psnat: {} }).text, 'Unavailable');
   const eimEnabled = snatField('s-snat-eim').get(kmodData);
   assert.equal(eimEnabled.text, 'Enabled (active: 2, hits: 12, misses: 3, conflicts: 1)');
   assert.equal(eimEnabled.ok, true);
-  const eimNoCounters = snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '1' } });
+  const eimNoCounters = snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '1' } });
   assert.equal(eimNoCounters.text, 'Enabled');
   assert.equal(eimNoCounters.ok, true);
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '0' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '0', eim_hits: '' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', mape_snat: { eim_udp: '' } }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '0', eim_hits: '0' } }).text, 'Disabled');
+  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '0', eim_hits: '' } }).text, 'Disabled');
+  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '' } }).text, 'Unavailable');
   const ecmpEnabled = snatField('s-snat-ecmp').get(kmodData);
   assert.equal(ecmpEnabled.text, 'Enabled (targets: 3, hits: 20, explores: 5, samples: 30)');
   assert.equal(ecmpEnabled.ok, true);
-  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', mape_snat: { ecmp: '1' } }).text, 'Enabled');
-  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', mape_snat: { ecmp: '0' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', mape_snat: { ecmp: '' } }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', psnat: { ecmp: '1' } }).text, 'Enabled');
+  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', psnat: { ecmp: '0' } }).text, 'Disabled');
+  assert.equal(snatField('s-snat-ecmp').get({ snat_backend: 'kmod', psnat: { ecmp: '' } }).text, 'Unavailable');
   assert.equal(snatField('s-snat-selected').get(kmodData).text, '42');
   assert.equal(snatField('s-snat-extended').get(kmodData).text, '5');
   const failed = snatField('s-snat-failed').get(kmodData);
   assert.equal(failed.text, '3 (no free port: 1, search limit: 2, NAT error: 0)');
   assert.equal(failed.ok, false);
-  assert.equal(snatField('s-snat-failed').get({ mape_snat: { exhausted: '0', budget_miss: '0', nat_fail: '0' } }).text, '0');
-  assert.equal(snatField('s-snat-failed').get({ mape_snat: { exhausted: '' } }).text, 'Unavailable');
+  assert.equal(snatField('s-snat-failed').get({ psnat: { exhausted: '0', budget_miss: '0', nat_fail: '0' } }).text, '0');
+  assert.equal(snatField('s-snat-failed').get({ psnat: { exhausted: '' } }).text, 'Unavailable');
   assert.match(js, /'jp-snat-section'[\s\S]*display:none/);
   assert.match(js, /snatSection\.style\.display = data\.snat_backend === 'kmod'/);
   // Option labels stay short; the trade-off lives in the description.
@@ -3550,8 +3550,8 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
     assert.deepEqual([...po.keys()].sort(), [...potEntries.keys()].sort(), `${lang} po matches the template`);
   }
   const pkgMakefile = read('Makefile');
-  assert.doesNotMatch(pkgMakefile, /kmod-mape-snat|mape-snat-ctl/,
-    'luci-app-jp-ipoe must keep kmod-mape-snat optional so standalone builds succeed');
+  assert.doesNotMatch(pkgMakefile, /kmod-psnat|psnat-ctl/,
+    'luci-app-jp-ipoe must keep kmod-psnat optional so standalone builds succeed');
   console.log('PASS kmod SNAT backend integration, validation, teardown/uninstall, UI and i18n');
 
   console.log(`PASS ${count} backend checks + package/UI structure and shell/JS syntax. Real browser/OpenWrt kernel not exercised.`);

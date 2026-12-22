@@ -395,7 +395,7 @@ return view.extend({
 			return value === null ? _('Unavailable') : String(value);
 		};
 		var snatCounter = function(data, key) {
-			var value = num(data.mape_snat, key);
+			var value = num(data.psnat, key);
 			return { text: value === null ? _('Unavailable') : String(value) };
 		};
 		return [
@@ -423,7 +423,7 @@ return view.extend({
 			} },
 			// Kernel module counters (section shown only for the kmod backend).
 			{ id: 's-snat-ports', group: 'snat', label: _('Usable Ports'), get: function(d) {
-				var ports = num(d.mape_snat, 'ports');
+				var ports = num(d.psnat, 'ports');
 				if (ports === null)
 					return { text: _('Unavailable') };
 				var assigned = d.port_info ? self.parsePortRanges(d.port_info) : null;
@@ -431,9 +431,9 @@ return view.extend({
 				return { text: reserved > 0 ? fmt(_('%d (%d reserved for port forwarding)'), ports, reserved) : String(ports) };
 			} },
 			{ id: 's-snat-eim', group: 'snat', label: _('UDP Endpoint-Independent Mapping'), get: function(d) {
-				var eim = (d.mape_snat || {}).eim_udp;
+				var eim = (d.psnat || {}).eim_udp;
 				if (eim === '1') {
-					var active = num(d.mape_snat, 'eim_active'), hits = num(d.mape_snat, 'eim_hits'), misses = num(d.mape_snat, 'eim_misses'), conflicts = num(d.mape_snat, 'eim_conflicts');
+					var active = num(d.psnat, 'eim_active'), hits = num(d.psnat, 'eim_hits'), misses = num(d.psnat, 'eim_misses'), conflicts = num(d.psnat, 'eim_conflicts');
 					return active !== null && hits !== null && misses !== null && conflicts !== null
 						? { text: fmt(_('Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)'), active, hits, misses, conflicts), ok: true }
 						: { text: _('Enabled'), ok: true };
@@ -443,9 +443,9 @@ return view.extend({
 				return { text: _('Unavailable') };
 			} },
 			{ id: 's-snat-ecmp', group: 'snat', label: _('ECMP Optimization'), get: function(d) {
-				var ecmp = (d.mape_snat || {}).ecmp;
+				var ecmp = (d.psnat || {}).ecmp;
 				if (ecmp === '1') {
-					var dsts = num(d.mape_snat, 'ecmp_dsts_active'), hits = num(d.mape_snat, 'ecmp_hits'), explores = num(d.mape_snat, 'ecmp_explores'), samples = num(d.mape_snat, 'ecmp_samples');
+					var dsts = num(d.psnat, 'ecmp_dsts_active'), hits = num(d.psnat, 'ecmp_hits'), explores = num(d.psnat, 'ecmp_explores'), samples = num(d.psnat, 'ecmp_samples');
 					return dsts !== null && hits !== null && explores !== null && samples !== null
 						? { text: fmt(_('Enabled (targets: %d, hits: %d, explores: %d, samples: %d)'), dsts, hits, explores, samples), ok: true }
 						: { text: _('Enabled'), ok: true };
@@ -457,7 +457,7 @@ return view.extend({
 			{ id: 's-snat-selected', group: 'snat', label: _('Mapped Connections'), get: function(d) { return snatCounter(d, 'selected'); } },
 			{ id: 's-snat-extended', group: 'snat', label: _('Extended Searches'), get: function(d) { return snatCounter(d, 'extended'); } },
 			{ id: 's-snat-failed', group: 'snat', label: _('Failed Allocations'), get: function(d) {
-				var exhausted = num(d.mape_snat, 'exhausted'), miss = num(d.mape_snat, 'budget_miss'), nat = num(d.mape_snat, 'nat_fail');
+				var exhausted = num(d.psnat, 'exhausted'), miss = num(d.psnat, 'budget_miss'), nat = num(d.psnat, 'nat_fail');
 				if (exhausted === null || miss === null)
 					return { text: _('Unavailable') };
 				nat = nat || 0;
@@ -587,7 +587,7 @@ return view.extend({
 		s = m.section(form.NamedSection, 'config', 'jp_ipoe', _('Advanced Settings'));
 		s.addremove = false;
 
-		o = s.option(form.ListValue, 'snat_backend', _('SNAT Backend'), _('How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E.'));
+		o = s.option(form.ListValue, 'snat_backend', _('SNAT Backend'), _('How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-psnat and psnat-ctl. Switching takes effect on Apply without restarting MAP-E.'));
 		o.value('nft', 'nftables');
 		o.value('kmod', _('Kernel module'));
 		o.default = 'nft';

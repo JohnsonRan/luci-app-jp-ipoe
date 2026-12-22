@@ -277,8 +277,8 @@ msgid "Grant access to JP IPoE (MAP-E) configuration"
 msgstr "授予访问 JP IPoE (MAP-E) 配置的权限"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:579
-msgid "How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-mape-snat and mape-snat-ctl. Switching takes effect on Apply without restarting MAP-E."
-msgstr "出站 IPv4 连接共享已分配端口的方式。nftables(默认)在各端口段之间轮流分配，所选端口段已满时新连接可能失败。内核模块会在所有端口段中查找空闲端口，需要 kmod-mape-snat 和 mape-snat-ctl。切换在应用时生效，不会重启 MAP-E。"
+msgid "How outbound IPv4 connections share the assigned ports. nftables (default) rotates through the port ranges, so a new connection can fail when its range is full. The kernel module searches all ranges for a free port and needs kmod-psnat and psnat-ctl. Switching takes effect on Apply without restarting MAP-E."
+msgstr "出站 IPv4 连接共享已分配端口的方式。nftables(默认)在各端口段之间轮流分配，所选端口段已满时新连接可能失败。内核模块会在所有端口段中查找空闲端口，需要 kmod-psnat 和 psnat-ctl。切换在应用时生效，不会重启 MAP-E。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:782
 msgid "If the public IPv4 address or the port allocation changes, affected IPv4 rules become inactive. Delete and recreate them."
