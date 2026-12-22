@@ -598,7 +598,7 @@ return view.extend({
 		o.default = o.disabled;
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'snat_ecmp', _('ECMP Optimization'), _('Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 5-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
+		o = s.option(form.Flag, 'snat_ecmp', _('ECMP Optimization'), _('Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with 80/20 explore-exploit selection. Adds zero extra probe traffic and works with flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
 		o.depends('snat_backend', 'kmod');
 		o.default = o.disabled;
 		o.rmempty = false;
