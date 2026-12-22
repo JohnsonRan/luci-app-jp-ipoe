@@ -55,7 +55,7 @@ jobs:
   snat-vm:
     name: KVM kmod SNAT
     needs: regression
-    uses: JohnsonRan/openwrt-mape-snat/.github/workflows/vm-test.yml@main
+    uses: JohnsonRan/openwrt-psnat/.github/workflows/vm-test.yml@main
     with:
       jp_ipoe_repository: ${{ github.repository }}
       jp_ipoe_ref: ${{ github.sha }}

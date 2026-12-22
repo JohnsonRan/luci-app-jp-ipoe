@@ -43,9 +43,9 @@ Build the app into your firmware image:
 3. Run `make defconfig`, build and flash the image, then open
    **Network → JP IPoE**.
 
-Optional: to use the **Kernel module** SNAT backend, also build `kmod-mape-snat`
-and `mape-snat-ctl` from
-[openwrt-mape-snat](https://github.com/JohnsonRan/openwrt-mape-snat) into the
+Optional: to use the **Kernel module** SNAT backend, also build `kmod-psnat`
+and `psnat-ctl` from
+[openwrt-psnat](https://github.com/JohnsonRan/openwrt-psnat) into the
 same image. It is newer and less field-tested than the default nftables backend;
 its README lists what has been tested.
 
@@ -109,9 +109,9 @@ Parameters covers them.
 
 | Setting | What it does |
 | --- | --- |
-| **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-mape-snat` and `mape-snat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
+| **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-psnat` and `psnat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
 | **UDP Endpoint-Independent Mapping** | Shown when **SNAT Backend** is **Kernel module**. Reuses the same public port when a LAN device sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT), improving P2P gaming and voice chat without bypassing the firewall. Port sharing still works if the pool fills. Takes effect on Apply without restarting MAP-E. |
-| **ECMP Optimization** | Shown when **SNAT Backend** is **Kernel module**. Passively times TCP handshakes (`SYN` → `SYN-ACK`) and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (`>= 50 ms`) and prefers faster MAP-E public ports per protocol using a 30-minute sliding window (`kmod-mape-snat` 0.5.1+; 5-minute on 0.5.0) with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works alongside software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E. |
+| **ECMP Optimization** | Shown when **SNAT Backend** is **Kernel module**. Passively times TCP handshakes (`SYN` → `SYN-ACK`) and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (`>= 50 ms`) and prefers faster MAP-E public ports per protocol using a 30-minute sliding window (`kmod-psnat` 0.6.0+) with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works alongside software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E. |
 | **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
 | **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |

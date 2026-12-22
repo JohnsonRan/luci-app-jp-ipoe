@@ -59,8 +59,8 @@ jp_ipoe_info_snat() {
 	# translates new flows at priority 0, before the kmod hook at 90.
 	if nft list table inet "jpipoe_$safe_cfg" >/dev/null 2>&1; then
 		backend="nft"
-	elif command -v mape-snat-ctl >/dev/null 2>&1 &&
-		get_out="$(mape-snat-ctl get --ifname "map-$mape_iface" 2>/dev/null)"; then
+	elif command -v psnat-ctl >/dev/null 2>&1 &&
+		get_out="$(psnat-ctl get --ifname "map-$mape_iface" 2>/dev/null)"; then
 		backend="kmod"
 		# "map-x (ifname): ip=... ports=N budget=N stride=N [eim=udp|off]":
 		# ports is the set after forwarding reservations.
@@ -76,7 +76,7 @@ jp_ipoe_info_snat() {
 				ecmp=off) ecmp="0" ;;
 			esac
 		done
-		if stats_out="$(mape-snat-ctl stats 2>/dev/null)"; then
+		if stats_out="$(psnat-ctl stats 2>/dev/null)"; then
 			for line in $stats_out; do
 				key="${line%%=*}"
 				val="${line#*=}"
@@ -105,7 +105,7 @@ jp_ipoe_info_snat() {
 	fi
 
 	json_add_string "snat_backend" "$backend"
-	json_add_object mape_snat
+	json_add_object psnat
 	json_add_string selected "$selected"
 	json_add_string exhausted "$exhausted"
 	json_add_string budget_miss "$budget_miss"
