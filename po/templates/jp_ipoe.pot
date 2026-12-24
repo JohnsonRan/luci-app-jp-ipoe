@@ -226,10 +226,6 @@ msgstr ""
 msgid "Enabled"
 msgstr ""
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:439
-msgid "Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)"
-msgstr ""
-
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:726
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:811
 msgid "Enter addresses manually"
@@ -618,10 +614,6 @@ msgstr ""
 msgid "Return PPPoE Inbound Replies via PPPoE"
 msgstr ""
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
-msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Takes effect on Apply without restarting MAP-E."
-msgstr ""
-
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
 msgid "Route Other Protocols via PPPoE"
 msgstr ""
@@ -743,9 +735,40 @@ msgstr ""
 msgid "This saves the settings and reruns the full setup, even if nothing changed. Use it when MAP-E looks connected but traffic fails."
 msgstr ""
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:433
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
-msgid "UDP Endpoint-Independent Mapping"
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:443
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+msgid "UDP NAT Type"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:446
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:612
+msgid "Off"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:449
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:614
+msgid "Full Cone (EIM + EIF)"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:455
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:633
+msgid "Full Cone for Proxy Services"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:452
+msgid "%s (active: %d, hits: %d, misses: %d, conflicts: %d)"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:643
+msgid "Use only letters, digits, dots, hyphens and underscores."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+msgid "EIM reuses the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Full Cone also lets any remote host reach that LAN port while the mapping is active, which can help P2P games and voice chat. UDP that leaves through PPPoE is not covered. Takes effect on Apply without restarting MAP-E."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:633
+msgid "Services on this router that send UDP for LAN hosts, such as a transparent proxy. Pick a running service or enter its name. Full Cone then also covers the UDP it sends directly; traffic through a proxy node keeps the NAT type of that node. Any remote host can reach the open UDP ports of these services. Plain DNS queries are left out."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
@@ -757,8 +780,8 @@ msgstr ""
 msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
 msgstr ""
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:601
-msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:646
+msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and every UDP NAT type. Takes effect on Apply without restarting MAP-E."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599

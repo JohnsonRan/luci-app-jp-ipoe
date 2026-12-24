@@ -26,6 +26,8 @@ jp_ipoe_config_load() {
 	config_get DONT_SNAT_TO config dont_snat_to ""
 	config_get SNAT_BACKEND config snat_backend "nft"
 	config_get_bool SNAT_EIM config snat_eim "0"
+	config_get_bool SNAT_EIF config snat_eif "0"
+	config_get SNAT_EIF_SERVICES config snat_eif_service ""
 	config_get_bool SNAT_ECMP config snat_ecmp "0"
 	config_get_bool AUTO        config auto        "0"
 	config_get_bool LEGACYMAP config legacymap "1"
@@ -35,6 +37,24 @@ jp_ipoe_config_load() {
 	config_get UDP_PPPOE_EXCLUDE_PORTS config udp_pppoe_exclude_ports "53 123 443"
 	config_get_bool OTHER_VIA_PPPOE config other_via_pppoe "0"
 	config_get_bool REPLY_VIA_PPPOE config reply_via_pppoe "0"
+}
+
+# UDP Full Cone (EIF) extends EIM and exists only in the kernel backend.
+jp_ipoe_eif_enabled() {
+	[ "$SNAT_BACKEND" = kmod ] && [ "$SNAT_EIM" = 1 ] && [ "$SNAT_EIF" = 1 ]
+}
+
+# The procd services in $1 as cgroup v2 paths for psnat-ctl --eif-cgroups. Check
+# the whole list before splitting it, so that no wildcard is ever expanded.
+jp_ipoe_eif_cgroups() {
+	local service list=""
+	case "$1" in *[!A-Za-z0-9_.\ -]*) return 1 ;; esac
+	for service in $1; do
+		list="$list${list:+,}services/$service"
+	done
+	# The kernel's limit is 256 bytes with the terminator.
+	[ "${#list}" -le 255 ] || return 1
+	printf '%s' "$list"
 }
 
 # Vendor mtkhnat has one mode for all PPEs. Mainline mtk_ppe has no switch.

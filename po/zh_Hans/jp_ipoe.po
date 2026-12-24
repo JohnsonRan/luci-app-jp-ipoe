@@ -233,10 +233,6 @@ msgstr "开机时启用"
 msgid "Enabled"
 msgstr "已启用"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:439
-msgid "Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)"
-msgstr "已启用(活跃 %d，命中 %d，未命中 %d，冲突 %d)"
-
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:726
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:811
 msgid "Enter addresses manually"
@@ -625,10 +621,6 @@ msgstr "保留的 IPv4 端口"
 msgid "Return PPPoE Inbound Replies via PPPoE"
 msgstr "通过 PPPoE 返回 PPPoE 入站连接的响应"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
-msgid "Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Takes effect on Apply without restarting MAP-E."
-msgstr "当 LAN 主机从同一本地端口向多个目标发送 UDP 流量时，复用同一个公网端口（端口受限锥型 NAT）。可在不绕过防火墙的情况下改善 P2P 游戏和语音通话体验，端口池已满时仍允许端口共享。在应用时生效，不会重启 MAP-E。"
-
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:606
 msgid "Route Other Protocols via PPPoE"
 msgstr "通过 PPPoE 转发其他协议"
@@ -750,10 +742,41 @@ msgstr "这会将 LAN 服务暴露到 Internet。请先做好服务的安全防�
 msgid "This saves the settings and reruns the full setup, even if nothing changed. Use it when MAP-E looks connected but traffic fails."
 msgstr "即使设置没有变化，也会保存设置并重新执行完整的配置流程。适用于 MAP-E 显示已连接但无法通信的情况。"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:433
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:585
-msgid "UDP Endpoint-Independent Mapping"
-msgstr "UDP 端点无关映射"
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:443
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+msgid "UDP NAT Type"
+msgstr "UDP NAT 类型"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:446
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:612
+msgid "Off"
+msgstr "关闭"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:449
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:614
+msgid "Full Cone (EIM + EIF)"
+msgstr "Full Cone(EIM + EIF)"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:455
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:633
+msgid "Full Cone for Proxy Services"
+msgstr "代理服务的 Full Cone"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:452
+msgid "%s (active: %d, hits: %d, misses: %d, conflicts: %d)"
+msgstr "%s(活跃 %d，命中 %d，未命中 %d，冲突 %d)"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:643
+msgid "Use only letters, digits, dots, hyphens and underscores."
+msgstr "只能使用字母、数字、点、连字符和下划线。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:611
+msgid "EIM reuses the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Full Cone also lets any remote host reach that LAN port while the mapping is active, which can help P2P games and voice chat. UDP that leaves through PPPoE is not covered. Takes effect on Apply without restarting MAP-E."
+msgstr "EIM 让局域网主机从同一本地端口向多个目标发送 UDP 时复用同一公网端口(端口受限锥形 NAT)。Full Cone 还允许任意远端主机在映射有效期间访问该局域网端口，可改善 P2P 游戏和语音聊天。经 PPPoE 发出的 UDP 不在此范围内。应用后生效，无需重启 MAP-E。"
+
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:633
+msgid "Services on this router that send UDP for LAN hosts, such as a transparent proxy. Pick a running service or enter its name. Full Cone then also covers the UDP it sends directly; traffic through a proxy node keeps the NAT type of that node. Any remote host can reach the open UDP ports of these services. Plain DNS queries are left out."
+msgstr "本路由器上替局域网主机发送 UDP 的服务，例如透明代理。可从正在运行的服务中选择，也可直接输入服务名。Full Cone 随后也会覆盖该服务直连发出的 UDP；经代理节点转发的流量，NAT 类型仍由该节点决定。任意远端主机都能访问这些服务已打开的 UDP 端口。普通 DNS 查询除外。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:445
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:602
@@ -764,9 +787,9 @@ msgstr "ECMP 优选"
 msgid "Enabled (targets: %d, hits: %d, explores: %d, samples: %d)"
 msgstr "已启用（目标：%d，命中：%d，探索：%d，样本：%d）"
 
-#: htdocs/luci-static/resources/view/jp_ipoe/config.js:601
-msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E."
-msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手与 UDP 首包回包延迟（涵盖 QUIC/HTTP3、WireGuard 等），按协议基于 30 分钟滑动窗口与自适应利用/探索策略（预热后 80% 利用）优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与软件 Flow Offload 和 UDP EIM 兼容。点击“应用”后无需重启 MAP-E 即可生效。"
+#: htdocs/luci-static/resources/view/jp_ipoe/config.js:646
+msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and every UDP NAT type. Takes effect on Apply without restarting MAP-E."
+msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手与 UDP 首包回包延迟（涵盖 QUIC/HTTP3、WireGuard 等），按协议基于 30 分钟滑动窗口与自适应利用/探索策略（预热后 80% 利用）优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与软件 Flow Offload 和 各种 UDP NAT 类型兼容。点击“应用”后无需重启 MAP-E 即可生效。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:599
 msgid "UDP Ports Kept on MAP-E"

@@ -85,6 +85,13 @@ var getHostHints = rpc.declare({
 	reject: true
 });
 
+// Suggestions for the Full Cone services; granted with write access only.
+var getServices = rpc.declare({
+	object: 'service',
+	method: 'list',
+	expect: { '': {} }
+});
+
 var queryWriteAccess = rpc.declare({
 	object: 'session',
 	method: 'access',
@@ -101,6 +108,9 @@ return view.extend({
 			// session.access is answerable for any valid login session.
 			queryWriteAccess('uci', 'jp_ipoe', 'write').then(function(allow) {
 				self.canWrite = !!allow;
+			}),
+			getServices().catch(function() { return {}; }).then(function(services) {
+				self.services = services || {};
 			})
 		]);
 	},
@@ -430,17 +440,21 @@ return view.extend({
 				var reserved = assigned ? assigned.ports - ports : 0;
 				return { text: reserved > 0 ? fmt(_('%d (%d reserved for port forwarding)'), ports, reserved) : String(ports) };
 			} },
-			{ id: 's-snat-eim', group: 'snat', label: _('UDP Endpoint-Independent Mapping'), get: function(d) {
-				var eim = (d.psnat || {}).eim_udp;
-				if (eim === '1') {
-					var active = num(d.psnat, 'eim_active'), hits = num(d.psnat, 'eim_hits'), misses = num(d.psnat, 'eim_misses'), conflicts = num(d.psnat, 'eim_conflicts');
-					return active !== null && hits !== null && misses !== null && conflicts !== null
-						? { text: fmt(_('Enabled (active: %d, hits: %d, misses: %d, conflicts: %d)'), active, hits, misses, conflicts), ok: true }
-						: { text: _('Enabled'), ok: true };
-				}
-				if (eim === '0')
-					return { text: _('Disabled') };
-				return { text: _('Unavailable') };
+			{ id: 's-snat-udp-nat', group: 'snat', label: _('UDP NAT Type'), get: function(d) {
+				var snat = d.psnat || {};
+				if (snat.eim_udp === '0')
+					return { text: _('Off') };
+				if (snat.eim_udp !== '1')
+					return { text: _('Unavailable') };
+				var type = snat.eif_udp === '1' ? _('Full Cone (EIM + EIF)') : 'EIM';
+				var active = num(snat, 'eim_active'), hits = num(snat, 'eim_hits'), misses = num(snat, 'eim_misses'), conflicts = num(snat, 'eim_conflicts');
+				return active !== null && hits !== null && misses !== null && conflicts !== null
+					? { text: fmt(_('%s (active: %d, hits: %d, misses: %d, conflicts: %d)'), type, active, hits, misses, conflicts), ok: true }
+					: { text: type, ok: true };
+			} },
+			{ id: 's-snat-eif-services', group: 'snat', label: _('Full Cone for Proxy Services'), get: function(d) {
+				var services = (d.psnat || {}).eif_services;
+				return { text: services ? services.split(' ').join(', ') : '-' };
 			} },
 			{ id: 's-snat-ecmp', group: 'snat', label: _('ECMP Optimization'), get: function(d) {
 				var ecmp = (d.psnat || {}).ecmp;
@@ -593,12 +607,43 @@ return view.extend({
 		o.default = 'nft';
 		o.rmempty = false;
 
-		o = s.option(form.Flag, 'snat_eim', _('UDP Endpoint-Independent Mapping'), _('Reuse the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Helps P2P games and voice chat without bypassing the firewall, and still allows port sharing if the pool fills. Takes effect on Apply without restarting MAP-E.'));
+		// One choice for snat_eim and snat_eif, since EIF needs EIM.
+		o = s.option(form.ListValue, '_udp_nat', _('UDP NAT Type'), _('EIM reuses the same public port when a LAN host sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT). Full Cone also lets any remote host reach that LAN port while the mapping is active, which can help P2P games and voice chat. UDP that leaves through PPPoE is not covered. Takes effect on Apply without restarting MAP-E.'));
+		o.value('off', _('Off'));
+		o.value('eim', 'EIM');
+		o.value('eif', _('Full Cone (EIM + EIF)'));
 		o.depends('snat_backend', 'kmod');
-		o.default = o.disabled;
+		o.default = 'off';
 		o.rmempty = false;
+		o.load = function(section_id) {
+			var on = function(option) {
+				return /^(1|on|true|yes|enabled)$/.test(uci.get('jp_ipoe', section_id, option) || '');
+			};
+			return !on('snat_eim') ? 'off' : (on('snat_eif') ? 'eif' : 'eim');
+		};
+		o.write = function(section_id, value) {
+			uci.set('jp_ipoe', section_id, 'snat_eim', value === 'off' ? '0' : '1');
+			uci.set('jp_ipoe', section_id, 'snat_eif', value === 'eif' ? '1' : '0');
+		};
+		o.remove = function(section_id) {
+			uci.unset('jp_ipoe', section_id, 'snat_eim');
+			uci.unset('jp_ipoe', section_id, 'snat_eif');
+		};
 
-		o = s.option(form.Flag, 'snat_ecmp', _('ECMP Optimization'), _('Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E.'));
+		o = s.option(form.DynamicList, 'snat_eif_service', _('Full Cone for Proxy Services'), _('Services on this router that send UDP for LAN hosts, such as a transparent proxy. Pick a running service or enter its name. Full Cone then also covers the UDP it sends directly; traffic through a proxy node keeps the NAT type of that node. Any remote host can reach the open UDP ports of these services. Plain DNS queries are left out.'));
+		Object.keys(self.services).sort().forEach(function(name) {
+			if (Object.keys(self.services[name].instances || {}).length)
+				o.value(name);
+		});
+		o.depends('_udp_nat', 'eif');
+		o.optional = true;
+		o.retain = true;
+		o.validate = function(section_id, value) {
+			return !value || /^[A-Za-z0-9_.-]+$/.test(value) ||
+				_('Use only letters, digits, dots, hyphens and underscores.');
+		};
+
+		o = s.option(form.Flag, 'snat_ecmp', _('ECMP Optimization'), _('Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and every UDP NAT type. Takes effect on Apply without restarting MAP-E.'));
 		o.depends('snat_backend', 'kmod');
 		o.default = o.disabled;
 		o.rmempty = false;
