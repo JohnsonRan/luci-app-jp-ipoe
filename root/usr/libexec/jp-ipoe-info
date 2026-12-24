@@ -51,6 +51,7 @@ jp_ipoe_info_snat() {
 	local safe_cfg backend="" selected="" exhausted="" budget_miss="" active_claims=""
 	local ports="" extended="" nat_fail=""
 	local eim_udp="" eim_hits="" eim_misses="" eim_conflicts="" eim_active="" eim_evictions=""
+	local eif_udp="" eif_services=""
 	local ecmp="" ecmp_hits="" ecmp_explores="" ecmp_fallbacks="" ecmp_samples="" ecmp_timeouts="" ecmp_dsts_active=""
 	local get_out="" stats_out="" line key val
 
@@ -62,8 +63,10 @@ jp_ipoe_info_snat() {
 	elif command -v psnat-ctl >/dev/null 2>&1 &&
 		get_out="$(psnat-ctl get --ifname "map-$mape_iface" 2>/dev/null)"; then
 		backend="kmod"
-		# "map-x (ifname): ip=... ports=N budget=N stride=N [eim=udp|off]":
+		# "map-x (ifname): ip=... ports=N budget=N stride=N eim=udp|off
+		# ecmp=on|off [eif=udp] [eif_cgroups=services/a,services/b]":
 		# ports is the set after forwarding reservations.
+		eif_udp="0"
 		for line in $get_out; do
 			case "$line" in
 				ports=*)
@@ -72,6 +75,10 @@ jp_ipoe_info_snat() {
 					;;
 				eim=udp) eim_udp="1" ;;
 				eim=off) eim_udp="0" ;;
+				eif=udp) eif_udp="1" ;;
+				eif_cgroups=*)
+					eif_services="$(printf '%s' "${line#eif_cgroups=}" | sed 's/^services\///; s/,services\// /g')"
+					;;
 				ecmp=on) ecmp="1" ;;
 				ecmp=off) ecmp="0" ;;
 			esac
@@ -119,6 +126,8 @@ jp_ipoe_info_snat() {
 	json_add_string eim_conflicts "$eim_conflicts"
 	json_add_string eim_active "$eim_active"
 	json_add_string eim_evictions "$eim_evictions"
+	json_add_string eif_udp "$eif_udp"
+	json_add_string eif_services "$eif_services"
 	json_add_string ecmp "$ecmp"
 	json_add_string ecmp_hits "$ecmp_hits"
 	json_add_string ecmp_explores "$ecmp_explores"

@@ -121,7 +121,7 @@ MAPE_IFACE=wan6mape
 function run(name, body, extra = '') {
   const r = cp.spawnSync('sh', ['-s'], {
     cwd: root, input: mocks + '\n' + library + '\n' + extra + '\n' + body,
-    encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TEST_TMP: tmp }
+    encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TEST_TMP: tmp, TEST_REPO: root }
   });
   assert.equal(r.status, 0, `${name}\n${r.stdout}\n${r.stderr}\n${r.error || ''}`);
   count++;
@@ -1793,8 +1793,14 @@ run_start_pipeline() { echo PIPELINE >> "$TEST_TMP/uci-log"; }
 # dont_snat_to only exists at runtime: the unchanged path must rebuild the
 # live SNAT table (after the commit it reads from) instead of skipping it.
 refresh_snat_reservations() { grep -q COMMIT "$TEST_TMP/uci-log" || fail refresh-before-commit; echo SNAT >> "$TEST_TMP/uci-log"; }
+refresh_eif_rules() { grep -q SNAT "$TEST_TMP/uci-log" || fail eif-rules-before-policy; echo EIF >> "$TEST_TMP/uci-log"; }
 [ "$(cmd_start)" = 'JP_IPOE_UNCHANGED=1' ] || fail unchanged-marker
+grep -q EIF "$TEST_TMP/uci-log" || fail eif-rules-skipped
 [ "$(grep -c PIPELINE "$TEST_TMP/uci-log")" = 0 ] || fail redundant-apply
+refresh_eif_rules() { return 1; }
+cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-eif-failure
+grep -q '^ERROR: Settings are saved, but the firewall could not load the change to the UDP Full Cone rules' "$TEST_TMP/refresh-err" || fail missing-eif-error
+refresh_eif_rules() { :; }
 refresh_snat_reservations() { echo 'ERROR: helper detail' >&2; return 1; }
 # A failed refresh can leave the previous backend running: name the one the
 # helper reports instead of guessing a cause.
@@ -1813,6 +1819,8 @@ ACTIVE_SNAT=kmod-ecmp cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refres
 grep -q 'new outbound connections use kernel module SNAT with ECMP on\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-ecmp-state
 ACTIVE_SNAT=kmod-eim-ecmp cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-kmod-both
 grep -q 'new outbound connections use kernel module SNAT with UDP EIM on and ECMP on\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-both-state
+ACTIVE_SNAT=kmod-eif-ecmp cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-kmod-eif
+grep -q 'new outbound connections use kernel module SNAT with UDP Full Cone on and ECMP on\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-eif-state
 ACTIVE_SNAT=kmod cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-kmod-off
 grep -q 'new outbound connections use kernel module SNAT with UDP EIM off and ECMP off\\.' "$TEST_TMP/refresh-err" || fail refresh-kmod-state
 ACTIVE_SNAT=none cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-refresh-failure-none
@@ -1830,10 +1838,10 @@ cmd_start && fail hidden-error
 exit 0
 `, setup);
   log = fs.readFileSync(tmp + '/uci-log', 'utf8');
-  assert.equal((log.match(/CHECK/g) || []).length, 10);
+  assert.equal((log.match(/CHECK/g) || []).length, 12);
   assert.equal((log.match(/PIPELINE/g) || []).length, 2);
-  assert.equal((log.match(/COMMIT/g) || []).length, 10);
-  assert.equal((log.match(/SNAT/g) || []).length, 1);
+  assert.equal((log.match(/COMMIT/g) || []).length, 12);
+  assert.equal((log.match(/SNAT/g) || []).length, 2);
   assert.equal((log.match(/STOP/g) || []).length, 1);
 
   run('Enable at Boot: hot-syncs network.<map>.auto on unchanged path without restarting WAN6/MAP-E', `
@@ -2738,6 +2746,9 @@ exit 0
     { getElementById: id => elements[id] },
     rpcMock, uciMock, { confirm: () => true, setTimeout: (fn) => fn() }
   );
+  // The mock rejects service.list, as rpcd does without write access.
+  await view.load();
+  assert.deepEqual(view.services, {}, 'the form loads without the service list');
   view.forwardBusy = true;
   view.confirmForward([]);
   assert.equal(notifications, 1);
@@ -2965,7 +2976,8 @@ exit 0
   assert.deepEqual(acl.read.file, { '/usr/libexec/jp-ipoe-readonly': ['exec'] }, 'read ACL must only exec the wrapper');
   assert(!('/usr/sbin/jp-ipoe-setup' in (acl.read.file || {})), 'read ACL must not reach the writable path');
   assert.deepEqual(acl.write.file, { '/usr/sbin/jp-ipoe-setup': ['exec'] });
-  assert.deepEqual(acl.write.ubus, { uci: ['commit'] }, 'targeted commit needs an explicit ubus grant');
+  assert.deepEqual(acl.write.ubus, { uci: ['commit'], service: ['list'] },
+    'targeted commit and service suggestions need explicit ubus grants');
   assert.deepEqual(acl.read.ubus, { 'luci-rpc': ['getHostHints'] }, 'only host-hints RPC added to read grant');
   console.log('PASS read-only wrapper whitelist and ACL split (mutations refused, inspection allowed)');
 
@@ -3158,6 +3170,76 @@ exit 0
   assert.doesNotMatch(read('root/etc/init.d/jp_ipoe'), /procd_add_reload_trigger|reload_service/);
   console.log('PASS no dead BR action and no config reload trigger');
 
+  run('UDP Full Cone firewall rules: chains, hot refresh, failed reload, renamed zone and teardown', String.raw`
+L="$TEST_TMP/eif.log"; EIF_RULE_DIR="$TEST_TMP/chain-post"; ZONE=uplink
+MSS_CLAMP_NFT="$TEST_TMP/no-mss"; UDP_SPLIT_NFT="$TEST_TMP/no-split"
+FORWARD="$EIF_RULE_DIR/forward/$EIF_RULE_NAME"; INPUT="$EIF_RULE_DIR/input_uplink/$EIF_RULE_NAME"
+resolve_ipoe_firewall_zone() { echo zone1; }
+uci() { [ "$*" = '-q get firewall.zone1.name' ] || fail "unexpected uci $*"; echo "$ZONE"; }
+fw4() { echo "fw4 $*" >> "$L"; [ "$*" != "$BROKEN" ]; }
+LIVE=''
+nft() { [ "$*" = 'list table inet fw4' ] && [ "$LIVE" != stopped ] && echo "$LIVE"; }
+refresh() { : > "$L"; refresh_eif_rules; }
+MAPE_IFACE=wan6mape; WAN6_IFACE=wan6
+SNAT_BACKEND=nft; SNAT_EIM=1; SNAT_EIF=1; SNAT_EIF_SERVICES=''
+refresh && [ ! -s "$L" ] && [ ! -e "$EIF_RULE_DIR" ] || fail nft-backend-touched-fw4
+SNAT_BACKEND=kmod; SNAT_EIM=0
+refresh && [ ! -s "$L" ] || fail eif-without-eim
+SNAT_EIM=1
+refresh || fail enable
+[ "$(cat "$L")" = "$(printf 'fw4 -q check
+fw4 -q reload')" ] || fail reload-once
+grep -Fxq 'iifname "map-wan6mape" ip protocol udp ct direction original ct state new ct status dnat ct label 127 counter accept comment "jp-ipoe UDP Full Cone"' "$FORWARD" || fail forward-rule
+[ ! -e "$INPUT" ] || fail input-open-without-services
+refresh && [ ! -s "$L" ] || fail needless-reload
+# Router services: also the input chain of the zone, without requiring DNAT.
+SNAT_EIF_SERVICES=my-proxy
+refresh && [ -s "$L" ] || fail services
+grep -Fxq 'iifname "map-wan6mape" ip protocol udp ct direction original ct state new ct label 127 counter accept comment "jp-ipoe UDP Full Cone"' "$INPUT" || fail input-rule
+# The KVM test sees only the SNAT helper, so it carries a copy of both rules.
+for chain in forward input_wan; do
+ grep -Fq "$(MAPE_IFACE=test; render_eif_rule $chain | tail -n 1)" "$TEST_REPO/tests/snat-backend-switch.py" || fail "stale $chain rule in snat-backend-switch.py"
+done
+ZONE=wan2
+refresh && [ ! -e "$INPUT" ] && [ -e "$EIF_RULE_DIR/input_wan2/$EIF_RULE_NAME" ] || fail renamed-zone
+ZONE='x/../y'
+refresh 2>/dev/null && fail unsafe-zone
+ZONE=uplink; SNAT_EIF_SERVICES=''
+refresh && [ -e "$FORWARD" ] && [ ! -e "$EIF_RULE_DIR/input_wan2/$EIF_RULE_NAME" ] || fail services-off
+# Rules that did not load are withdrawn, so that the next Apply tries again.
+for BROKEN in '-q check' '-q reload'; do
+ MAPE_IFACE=ip4map
+ refresh && fail "hidden failure of fw4 $BROKEN"
+ [ ! -e "$FORWARD" ] || fail "kept rule after failed fw4 $BROKEN"
+done
+BROKEN=''
+refresh && grep -q 'map-ip4map' "$FORWARD" || fail retry
+# A rule that a failed Apply left loaded goes away with the next one.
+SNAT_EIF=0; LIVE='comment "jp-ipoe UDP Full Cone"'; BROKEN='-q check'
+refresh && fail "hidden failure when disabling"
+[ ! -e "$FORWARD" ] || fail disable-kept-file
+BROKEN=''
+refresh && grep -Fxq 'fw4 -q reload' "$L" || fail disable-retry
+LIVE=''
+refresh && [ ! -s "$L" ] || fail disabled-needless-reload
+# A stopped firewall is not started, and is no error.
+SNAT_EIF=1; LIVE=stopped
+refresh && [ ! -s "$L" ] && [ -e "$FORWARD" ] || fail stopped-firewall
+LIVE=''; SNAT_EIF=0
+refresh && [ -s "$L" ] && [ ! -e "$FORWARD" ] || fail disable
+# The pipeline only writes the rules: bringup reloads fw4 once for everything.
+SNAT_EIF=1; SNAT_EIF_SERVICES=my-proxy; : > "$L"
+setup_firewall() { :; }; setup_pppoe_fallback_metrics() { :; }; apply_mss_clamp() { :; }; apply_udp_split() { :; }
+apply_firewall_config || fail pipeline
+[ -e "$FORWARD" ] && [ -e "$INPUT" ] && [ ! -s "$L" ] || fail pipeline-rules
+# Teardown removes them whatever the current settings say.
+SNAT_BACKEND=nft
+remove_managed_includes 2>/dev/null || fail teardown
+[ ! -e "$FORWARD" ] && [ ! -e "$INPUT" ] && [ "$(cat "$L")" = 'fw4 reload' ] || fail teardown-rules
+: > "$L"; remove_managed_includes 2>/dev/null && [ ! -s "$L" ] || fail teardown-idempotent
+exit 0
+`, setup);
+
   run('SNAT kmod backend: installs ifname policy before nft delete, switches back gap-free, reports failed cleanup and fails closed', `
 mkdir -p "$TEST_TMP/ctl-bin"
 CTL_DIR="$(cd "$TEST_TMP/ctl-bin" && pwd)"
@@ -3179,7 +3261,7 @@ case "$1" in
       [ -f "$TEST_TMP/ctl-policy" ] || exit 1
       eim_s="off"; [ "\${CTL_EIM_OK:-0}" = 1 ] && [ "\${CTL_EIM_GET_OFF:-0}" = 0 ] && eim_s="udp"
       ecmp_s="off"; [ "\${CTL_ECMP_OK:-0}" = 1 ] && [ "\${CTL_ECMP_GET_OFF:-0}" = 0 ] && ecmp_s="on"
-      echo "map-wan6mape (ifname): ip=203.0.113.1 ports=4 budget=4 stride=1 eim=$eim_s ecmp=$ecmp_s"
+      echo "map-wan6mape (ifname): ip=203.0.113.1 ports=4 budget=4 stride=1 eim=$eim_s ecmp=$ecmp_s\${CTL_EIF_TEXT:-}"
     elif [ ! -f "$TEST_TMP/ctl-policy" ]; then echo '[]'
     else echo '[{"ifname":"map-wan6mape","port_count":4}]'; fi ;;
   del)
@@ -3307,6 +3389,40 @@ grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 2000
 DB_jp_ipoe_config_snat_eim=0
 DB_jp_ipoe_config_snat_ecmp=0
 
+# snat_eif=1 adds --eif, and the listed services become cgroup paths. Each part
+# is read back before the nft table is removed. psnat refuses EIF without EIM.
+DB_jp_ipoe_config_snat_eif=1
+state nft-table
+PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-eif-without-eim
+grep -q -- '--eif' "$TEST_TMP/backend-order" && fail kmod-eif-without-eim-args
+DB_jp_ipoe_config_snat_eim=1
+DB_jp_ipoe_config_snat_ecmp=1
+state nft-table
+CTL_EIM_OK=1 CTL_ECMP_OK=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eif-readback-off
+grep -Fxq 'ERROR: Kernel SNAT policy for map-wan6mape did not enable UDP Full Cone.' "$TEST_TMP/kmod-err" || fail kmod-eif-readback-msg
+[ -f "$TEST_TMP/nft-table" ] && [ ! -f "$TEST_TMP/ctl-policy" ] || fail kmod-eif-readback-left-both
+state nft-table
+CTL_EIM_OK=1 CTL_ECMP_OK=1 CTL_EIF_TEXT=' eif=udp' PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-eif-apply
+grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 --reserve 1000 1001 --eim --eif --ecmp' "$TEST_TMP/backend-order" || fail kmod-eif-set-args
+[ ! -f "$TEST_TMP/nft-table" ] && [ -f "$TEST_TMP/ctl-policy" ] || fail kmod-eif-final-state
+[ "$(CTL_EIM_OK=1 CTL_EIF_TEXT=' eif=udp' PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = kmod-eif ] || fail active-kmod-eif
+[ "$(CTL_EIM_OK=1 CTL_ECMP_OK=1 CTL_EIF_TEXT=' eif=udp' PATH="$CTL_DIR:$PATH" active_backend wan6mape map-wan6mape)" = kmod-eif-ecmp ] || fail active-kmod-eif-ecmp
+DB_jp_ipoe_config_snat_ecmp=0
+DB_jp_ipoe_config_snat_eif_service='my-proxy sing-box'
+state nft-table
+CTL_EIM_OK=1 CTL_EIF_TEXT=' eif=udp eif_cgroups=services/my-proxy' PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eif-service-readback
+grep -Fxq 'ERROR: Kernel SNAT policy for map-wan6mape did not enable UDP Full Cone for the listed services.' "$TEST_TMP/kmod-err" || fail kmod-eif-service-readback-msg
+state nft-table
+CTL_EIM_OK=1 CTL_EIF_TEXT=' eif=udp eif_cgroups=services/my-proxy,services/sing-box' PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' || fail kmod-eif-service-apply
+grep -Fxq 'CTL set --ifname map-wan6mape --ip 203.0.113.1 --ports 1000-1003 --reserve 1000 1001 --eim --eif --eif-cgroups services/my-proxy,services/sing-box' "$TEST_TMP/backend-order" || fail kmod-eif-service-args
+state nft-table
+DB_jp_ipoe_config_snat_eif_service='../x'
+CTL_EIM_OK=1 PATH="$CTL_DIR:$PATH" apply_rules wan6mape map-wan6mape 203.0.113.1 '1000-1003' 2>"$TEST_TMP/kmod-err" && fail kmod-eif-bad-service
+grep -q '^CTL set' "$TEST_TMP/backend-order" && fail kmod-eif-bad-service-reached-kernel
+DB_jp_ipoe_config_snat_eif_service=''
+DB_jp_ipoe_config_snat_eif=0
+DB_jp_ipoe_config_snat_eim=0
+
 # Switching kmod -> nft applies nft -f BEFORE deleting the kmod policy.
 DB_jp_ipoe_config_snat_backend=nft
 DB_jp_ipoe_config_snat_eim=1
@@ -3357,6 +3473,7 @@ case "$1" in
   stats)
     [ "\${CTL_OK:-1}" = 1 ] || exit 1 ;;
   get) [ "\${CTL_GET_FAIL:-0}" = 0 ] && { [ "$#" = 1 ] || [ "\${CTL_POL:-1}" = 1 ]; } ;;
+  --help) echo "set [--eim \${CTL_USAGE:-}]" ;;
   *) exit 1 ;;
 esac
 CTL
@@ -3383,7 +3500,59 @@ CTL_OK=1 PATH="$CTL_DIR2:$PATH" validate_config || fail kmod-eim
 DB_jp_ipoe_config_snat_backend=nft
 jp_ipoe_config_load
 PATH="/usr/bin:/bin" validate_config || fail nft-ignores-snat-eim
+
+# UDP Full Cone: every requirement is checked before any write, and only when
+# the option takes effect.
+CGROUP_CONTROLLERS="$TEST_TMP/cgroup.controllers"; rm -f "$CGROUP_CONTROLLERS"
+nft() { [ "$*" = '-c -f -' ] || fail "unexpected nft $*"; grep -q 'ct label 127' && [ "\${NFT_LABELS:-1}" = 1 ]; }
+uci() {
+ case "$*" in
+  '-q get firewall.uplink.name') echo "$ZONE" ;;
+  '-q get firewall.@defaults[0].auto_includes') echo "$AUTO_INCLUDES" ;;
+  *) fail "unexpected uci $*" ;;
+ esac
+}
+eif_check() { # <expected error, or empty> : validate with the current DB
+ jp_ipoe_config_load
+ if PATH="$CTL_DIR2:$PATH" validate_config 2>"$TEST_TMP/val-err"; then [ -z "$1" ] || fail "accepted: $1"
+ else [ -n "$1" ] && grep -q "^ERROR: .*$1" "$TEST_TMP/val-err" || fail "wrong error, expected '$1': $(cat "$TEST_TMP/val-err")"; fi
+}
+ZONE=uplink; export CTL_USAGE=''
+DB_jp_ipoe_config_snat_eif=1
+eif_check ''
+DB_jp_ipoe_config_snat_backend=kmod
 DB_jp_ipoe_config_snat_eim=0
+eif_check ''
+DB_jp_ipoe_config_snat_eim=1
+eif_check '0.7.0 or later'
+CTL_USAGE='--eif'
+NFT_LABELS=0; eif_check CONFIG_NF_CONNTRACK_LABELS
+NFT_LABELS=1; eif_check ''
+AUTO_INCLUDES=0; eif_check auto_includes
+AUTO_INCLUDES=1; eif_check ''
+# A name that cannot be a device is not blamed on the kernel.
+old_iface="$DB_jp_ipoe_config_mape_iface"; DB_jp_ipoe_config_mape_iface='bad"name'; NFT_LABELS=0
+eif_check 'interface'
+grep -q CONFIG_NF "$TEST_TMP/val-err" && fail misleading-label-error
+DB_jp_ipoe_config_mape_iface="$old_iface"; NFT_LABELS=1
+DB_jp_ipoe_config_snat_eif_service=my-proxy
+eif_check '0.8.0 or later'
+CTL_USAGE='--eif --eif-cgroups'
+eif_check 'cgroup v2'
+: > "$CGROUP_CONTROLLERS"
+eif_check ''
+for bad in '../x' 'a/b' 'a,b' '*' 'a;b' 'a\\b' "$(printf 'a%0250d' 0)"; do
+ DB_jp_ipoe_config_snat_eif_service="ok $bad"
+ eif_check 'Invalid Full Cone service list'
+done
+DB_jp_ipoe_config_snat_eif_service='my-proxy sing-box'
+ZONE='a/b'; eif_check 'firewall zone'
+ZONE=uplink; eif_check ''
+[ "$(jp_ipoe_eif_cgroups 'my-proxy sing-box')" = 'services/my-proxy,services/sing-box' ] || fail cgroup-paths
+[ "$(jp_ipoe_eif_cgroups '')" = '' ] || fail empty-cgroup-paths
+DB_jp_ipoe_config_snat_eif_service=''; DB_jp_ipoe_config_snat_eif=0; DB_jp_ipoe_config_snat_eim=0
+DB_jp_ipoe_config_snat_backend=nft
+unset -f uci
 jp_ipoe_config_load
 
 # configuration_is_current recognizes live kmod policy when nft table is absent.
@@ -3416,7 +3585,7 @@ cat > "$TEST_TMP/ctl-bin3/psnat-ctl" <<'CTL'
 #!/bin/sh
 case "$1" in
   get) [ "$2 $3" = '--ifname map-wan6mape' ] &&
-    echo "map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619 eim=\${CTL_EIM} ecmp=\${CTL_ECMP:-off}" ;;
+    echo "map-wan6mape (ifname): ip=192.0.2.1 ports=1004 budget=1004 stride=619 eim=\${CTL_EIM} ecmp=\${CTL_ECMP:-off}\${CTL_EIF}" ;;
   stats)
     printf 'selected=42\nexhausted=1\nbudget_miss=2\nactive_claims=0\nextended=5\nnat_fail=0\nhook_registered=1\n'
     printf 'eim_hits=12\neim_misses=3\neim_conflicts=1\neim_active=2\neim_evictions=0\n'
@@ -3428,7 +3597,9 @@ chmod +x "$TEST_TMP/ctl-bin3/psnat-ctl"
 uci() { return 1; }
 conntrack() { return 1; }
 nft() { [ "$*" = "list table inet jpipoe_wan6mape" ] && [ "$NFT_ACTIVE" = 1 ]; }
+export CTL_EIF=' eif=udp eif_cgroups=services/my-proxy,services/sing-box'
 CTL_EIM=udp CTL_ECMP=on PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
+CTL_EIF=''
 echo "---EIM_OFF---"
 CTL_EIM=off CTL_ECMP=off PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6mape 2001:db8::1
 echo "---EIM_BOTH---"
@@ -3451,6 +3622,11 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.match(kmodEimUdpStatus, /^eim_active=2$/m);
   assert.match(kmodEimUdpStatus, /^eim_evictions=0$/m);
   assert.match(kmodEimOffStatus, /^eim_udp=0$/m);
+  assert.match(kmodEimUdpStatus, /^eif_udp=1$/m);
+  assert.match(kmodEimUdpStatus, /^eif_services=my-proxy sing-box$/m);
+  assert.match(kmodEimOffStatus, /^eif_udp=0$/m);
+  assert.match(kmodEimOffStatus, /^eif_services=$/m);
+  assert.match(bothStatus, /^eif_udp=$/m);
   assert.match(kmodEimOffStatus, /^eim_hits=12$/m);
   assert.match(kmodEimUdpStatus, /^ecmp=1$/m);
   assert.match(kmodEimUdpStatus, /^ecmp_hits=20$/m);
@@ -3459,11 +3635,37 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.match(kmodEimUdpStatus, /^ecmp_dsts_active=3$/m);
   assert.match(kmodEimOffStatus, /^ecmp=0$/m);
 
-  // LuCI UI + i18n + Makefile checks for snat_backend, snat_eim and snat_ecmp
+  // LuCI UI + i18n + Makefile checks for snat_backend, UDP NAT type and snat_ecmp
   assert.match(js, /form\.ListValue,\s*'snat_backend'/);
   assert.match(js, /o\.value\('nft'/);
   assert.match(js, /o\.value\('kmod'/);
-  assert.match(js, /form\.Flag,\s*'snat_eim'[\s\S]*?o\.depends\('snat_backend',\s*'kmod'\)/);
+  // One list for snat_eim and snat_eif: load, write and hide both together.
+  const natForm = js.match(/\t\to = s\.option\(form\.ListValue, '_udp_nat'[\s\S]*?(?=\t\to = s\.option\(form\.Flag, 'snat_ecmp')/);
+  assert(natForm, 'UDP NAT type fields found');
+  const natConfig = {}, natOptions = {};
+  new Function('s', 'form', 'uci', 'self', '_', 'var o;\n' + natForm[0])({
+    option: (type, name) => (natOptions[name] = { name, values: [], deps: [],
+      value(v) { this.values.push(v); }, depends(...a) { this.deps.push(a); } })
+  }, {}, { get: (c, s, o) => natConfig[o], set: (c, s, o, v) => { natConfig[o] = v; }, unset: (c, s, o) => { delete natConfig[o]; } },
+  { services: { 'sing-box': { instances: { a: {} } }, idle: {}, dnsmasq: { instances: { cfg: {} } } } }, text => text);
+  const natType = natOptions._udp_nat, natServices = natOptions.snat_eif_service;
+  assert.deepEqual(natType.values, ['off', 'eim', 'eif']);
+  assert.deepEqual(natType.deps, [['snat_backend', 'kmod']]);
+  for (const [value, eim, eif] of [['off', '0', '0'], ['eim', '1', '0'], ['eif', '1', '1']]) {
+    natType.write('config', value);
+    assert.deepEqual(natConfig, { snat_eim: eim, snat_eif: eif });
+    assert.equal(natType.load('config'), value);
+  }
+  natConfig.snat_eim = '0';
+  assert.equal(natType.load('config'), 'off', 'EIF without EIM has no effect');
+  natType.remove('config');
+  assert.deepEqual(natConfig, {});
+  assert.equal(natType.load('config'), 'off');
+  assert.deepEqual(natServices.values, ['dnsmasq', 'sing-box'], 'suggests running services');
+  assert.deepEqual(natServices.deps, [['_udp_nat', 'eif']]);
+  assert.equal(natServices.retain, true, 'changing the NAT type keeps the list');
+  for (const value of ['', 'my-proxy', 'sing_box.1']) assert.equal(natServices.validate('config', value), true);
+  for (const value of ['a/b', 'a b', 'a,b', '*']) assert.notEqual(natServices.validate('config', value), true);
   assert.match(js, /form\.Flag,\s*'snat_ecmp'[\s\S]*?o\.depends\('snat_backend',\s*'kmod'\)/);
   const backendField = view.statusFields().find(f => f.id === 's-snat-backend');
   assert(backendField, 'statusFields includes s-snat-backend');
@@ -3479,15 +3681,17 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   assert.equal(snatField('s-snat-ports').get(kmodData).text, '30 (2 reserved for port forwarding)');
   assert.equal(snatField('s-snat-ports').get({ ...kmodData, port_info: '1000-1029' }).text, '30');
   assert.equal(snatField('s-snat-ports').get({ psnat: {} }).text, 'Unavailable');
-  const eimEnabled = snatField('s-snat-eim').get(kmodData);
-  assert.equal(eimEnabled.text, 'Enabled (active: 2, hits: 12, misses: 3, conflicts: 1)');
-  assert.equal(eimEnabled.ok, true);
-  const eimNoCounters = snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '1' } });
-  assert.equal(eimNoCounters.text, 'Enabled');
-  assert.equal(eimNoCounters.ok, true);
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '0', eim_hits: '0' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '0', eim_hits: '' } }).text, 'Disabled');
-  assert.equal(snatField('s-snat-eim').get({ snat_backend: 'kmod', psnat: { eim_udp: '' } }).text, 'Unavailable');
+  const natText = psnat => snatField('s-snat-udp-nat').get({ snat_backend: 'kmod', psnat });
+  assert.deepEqual(natText(kmodData.psnat), { text: 'EIM (active: 2, hits: 12, misses: 3, conflicts: 1)', ok: true });
+  assert.deepEqual(natText({ ...kmodData.psnat, eif_udp: '1' }),
+    { text: 'Full Cone (EIM + EIF) (active: 2, hits: 12, misses: 3, conflicts: 1)', ok: true });
+  assert.deepEqual(natText({ eim_udp: '1' }), { text: 'EIM', ok: true });
+  assert.equal(natText({ eim_udp: '0', eim_hits: '0' }).text, 'Off');
+  assert.equal(natText({ eim_udp: '0', eim_hits: '' }).text, 'Off');
+  assert.equal(natText({ eim_udp: '' }).text, 'Unavailable');
+  const natServiceText = psnat => snatField('s-snat-eif-services').get({ psnat }).text;
+  assert.equal(natServiceText({ eif_services: 'my-proxy sing-box' }), 'my-proxy, sing-box');
+  assert.equal(natServiceText({}), '-');
   const ecmpEnabled = snatField('s-snat-ecmp').get(kmodData);
   assert.equal(ecmpEnabled.text, 'Enabled (targets: 3, hits: 20, explores: 5, samples: 30)');
   assert.equal(ecmpEnabled.ok, true);
@@ -3511,7 +3715,8 @@ NFT_ACTIVE=1 CTL_EIM=udp PATH="$CTL_DIR3:$PATH" jp_ipoe_info_status wan6 wan6map
   const zhPoText = read('po/zh_Hans/jp_ipoe.po');
   for (const msgid of [
     'SNAT Backend',
-    'UDP Endpoint-Independent Mapping',
+    'UDP NAT Type',
+    'Full Cone for Proxy Services',
     'ECMP Optimization',
     'Kernel module',
     'Kernel Module SNAT',

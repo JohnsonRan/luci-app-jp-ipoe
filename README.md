@@ -110,8 +110,9 @@ Parameters covers them.
 | Setting | What it does |
 | --- | --- |
 | **SNAT Backend** | How outgoing IPv4 connections share your assigned ports. **nftables** (default) needs nothing extra, but rotates through your port ranges, so a new connection can fail when its range is full even though another range has free ports. **Kernel module** searches across all your ranges for a free port instead. It needs `kmod-psnat` and `psnat-ctl` (see [Install](#install)); if the module is not loaded, Apply stops without changing anything. Switching does not restart MAP-E. |
-| **UDP Endpoint-Independent Mapping** | Shown when **SNAT Backend** is **Kernel module**. Reuses the same public port when a LAN device sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT), improving P2P gaming and voice chat without bypassing the firewall. Port sharing still works if the pool fills. Takes effect on Apply without restarting MAP-E. |
-| **ECMP Optimization** | Shown when **SNAT Backend** is **Kernel module**. Passively times TCP handshakes (`SYN` → `SYN-ACK`) and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (`>= 50 ms`) and prefers faster MAP-E public ports per protocol using a 30-minute sliding window (`kmod-psnat` 0.6.0+) with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works alongside software flow offloading and UDP EIM. Takes effect on Apply without restarting MAP-E. |
+| **UDP NAT Type** | Shown when **SNAT Backend** is **Kernel module**. **Off** is the default. **EIM** reuses the same public port when a LAN device sends UDP from one local port to multiple destinations (Port-Restricted Cone NAT), and still shares ports if the pool fills. **Full Cone (EIM + EIF)** also lets any remote host reach that LAN port while the mapping is active, which can help P2P games and voice chat. It needs `kmod-psnat` and `psnat-ctl` 0.7.0+ and a kernel with `CONFIG_NF_CONNTRACK_LABELS`, which `kmod-psnat` selects when it is built with the firmware. UDP that leaves through PPPoE is not covered. Takes effect on Apply without restarting MAP-E. After a change here or to a port forward, open sockets may stay closed to new remote hosts until they contact a new destination. |
+| **Full Cone for Proxy Services** | Shown when **UDP NAT Type** is **Full Cone**. Services on the router that send UDP for LAN devices, such as a transparent proxy, by the name of their script in `/etc/init.d`. Full Cone then also covers the UDP they send directly; behind a proxy node, that node decides the NAT type. **Any remote host can reach the UDP ports these services have open on MAP-E**, except connected sockets and plain DNS queries. Needs `kmod-psnat` and `psnat-ctl` 0.8.0+ and cgroup v2, which OpenWrt enables by default except on devices with small flash. |
+| **ECMP Optimization** | Shown when **SNAT Backend** is **Kernel module**. Passively times TCP handshakes (`SYN` → `SYN-ACK`) and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (`>= 50 ms`) and prefers faster MAP-E public ports per protocol using a 30-minute sliding window (`kmod-psnat` 0.6.0+) with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works alongside software flow offloading and every UDP NAT type. Takes effect on Apply without restarting MAP-E. |
 | **Reserved IPv4 Ports** | Ports that outgoing traffic must not use, for example for an inbound rule you manage yourself. This does not open them. Port Forwarding reserves its own ports. |
 | **Route UDP via PPPoE** | Sends new UDP traffic from the LAN, such as games and voice calls, over your PPPoE connection. Helps when MAP-E is congested in the evening, and UDP usually keeps its source port there. Needs exactly one PPPoE interface in the WAN firewall zone. While PPPoE is down, UDP uses MAP-E. |
 | **UDP Ports Kept on MAP-E** | UDP ports that stay on MAP-E when the option above is on. The default `53 123 443` keeps DNS, NTP and QUIC on MAP-E, so web and video traffic keeps IPoE bandwidth. |
@@ -251,6 +252,7 @@ logread -e jp-ipoe
 | Games lag in the evening but not during the day | Compare `ping -I pppoe-wan 8.8.8.8` with `ping 8.8.8.8`. If only MAP-E jitters, turn on **Route UDP via PPPoE**. |
 | On MediaTek vendor firmware such as GL.iNet, downloads stall after a few dozen KB | Search the log for `MediaTek HNAT`. Its hardware offload handles MAP-E or DS-Lite, not both, and the app leaves it alone while DS-Lite is active. |
 | New connections sometimes fail under heavy use, such as many downloads or peer-to-peer traffic | With the default nftables backend, one of your port ranges may be full. Try the **Kernel module** SNAT backend. |
+| **UDP NAT Type** is **Full Cone**, but a NAT test reports a restricted NAT | Test with a new UDP socket; open connections keep their mapping. If a transparent proxy on the router handles the traffic, add it to **Full Cone for Proxy Services**. |
 | A forwarded service is unreachable | Check the address, that the service is listening and the device's own firewall. Use an assigned external port for IPv4 and the device's current global address for IPv6. Test from outside the LAN. |
 
 If the settings are right but the connection is stuck, use
@@ -264,11 +266,11 @@ If the settings are right but the connection is stuck, use
   still has room, so heavy use can still drop new connections. The
   **Kernel module** backend searches the other ranges, within a search limit.
 - Connections from the same local port can leave from different public ports.
-  Some games and peer-to-peer apps expect the same port every time. Enabling
-  **UDP Endpoint-Independent Mapping** with the **Kernel module** SNAT backend
-  keeps one public UDP port per LAN `ip:port` across destinations
-  (Port-Restricted Cone NAT); TCP and the default nftables backend still do not
-  guarantee endpoint-independent mappings.
+  Some games and peer-to-peer apps expect the same port every time. With the
+  **Kernel module** SNAT backend, set **UDP NAT Type** to **EIM** or **Full
+  Cone** to keep one public UDP port per LAN `ip:port` across destinations. TCP
+  and the default nftables backend still do not guarantee endpoint-independent
+  mappings.
 - The app's checks run on the router and cannot prove that a service is
   reachable from the Internet. See
   [validation scope](docs/development.md#validation-scope) for what the

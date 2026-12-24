@@ -66,6 +66,8 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Do not force single-port preservation.
 - Recreate the nft table in one nft transaction.
 - Optional `snat_backend='kmod'` (`psnat-ctl` + `kmod-psnat`) installs `--ifname map-<cfg>` policies (priority 90) before removing `jpipoe_<cfg>` (priority 0), and installs `jpipoe_<cfg>` before deleting the `kmod` policy on switchback, so backend switching is gap-free. When a newly set policy cannot be kept (EIM readback or table removal failed), withdraw it only while `jpipoe_<cfg>` is confirmed present; otherwise it may be the only SNAT. Removing the old backend succeeds only when it is confirmed gone (`nft list tables`, a `psnat-ctl --json get` dump, or an unloaded module); a leftover priority-0 table still maps every new connection, so never swallow that failure. Fail closed if `psnat-ctl stats` fails; never make `kmod-psnat` a mandatory `LUCI_DEPENDS`. Optional `snat_eim=1` / `snat_ecmp=1` (hot-applied via `refresh_snat_reservations`, ignored on `nft`) pass `--eim` / `--ecmp` and must read back `psnat-ctl get --ifname` for `eim=udp` / `ecmp=on` before removing `jpipoe_<cfg>`.
+- `snat_eif=1` (UDP Full Cone) works only with `kmod` and `snat_eim=1` (`jp_ipoe_eif_enabled`), and `snat_eif_service` becomes `--eif-cgroups services/<name>,...`. Both are hot-applied and must be read back as `eif=udp` / `eif_cgroups=`. `validate_eif` refuses missing psnat, conntrack label or cgroup v2 support before any write; never fall back silently.
+- Full Cone needs fw4 accept rules, which `psnat-sync` does not manage for `map-*`. Owned files only: `/usr/share/nftables.d/chain-post/{forward,input_<zone>}/90-jp-ipoe-eif.nft`, matching `iifname map-<cfg>` and conntrack label 127 (reserved for psnat). `forward` also requires `ct status dnat`; `input_<zone>` must not, and exists only with listed services. Write them in the full pipeline, sync them on the unchanged path after the SNAT refresh (reload only on change, `fw4 check` first, withdraw on failure), and remove them in `remove_managed_includes` regardless of the current settings.
 
 **MSS clamping**
 - Always-on managed state: `/etc/nftables.d/61-jp-ipoe-mss-clamp.nft` clamps SYN MSS to `rt mtu` on `map-<cfg>` (both directions, as fw4 `mtu_fix`). Written in the full pipeline, compared by `mss_clamp_is_current`, removed by `teardown_managed_ipoe`. Never edit the WAN zone's `mtu_fix`.
@@ -87,7 +89,7 @@ OpenWrt LuCI package for Japan NTT IPoE **MAP-E** (OCN Virtual Connect, JPNE v6p
 - Persistent fw4 ACCEPT rules in the `jp_ipoe6_*` namespace that survive stop and uninstall; the UI must say so.
 
 **LuCI and backend output**
-- Read ACL execs only `jp-ipoe-readonly` (`status`, `resolve`, `apply_status`, `forward_list`); host hints use direct `luci-rpc.getHostHints` with a read ubus grant. The write ACL execs `jp-ipoe-setup`.
+- Read ACL execs only `jp-ipoe-readonly` (`status`, `resolve`, `apply_status`, `forward_list`); host hints use direct `luci-rpc.getHostHints` with a read ubus grant. The write ACL execs `jp-ipoe-setup` and grants ubus `service list` for the Full Cone service suggestions; keep it out of the read ACL, and keep the form working without it.
 - Apply commits only `jp_ipoe` (never `uci.apply`), and save/commit failure stops the chain.
 - Backend lines starting with `ERROR:` are what LuCI shows the user; keep the prefix.
 - Status conntrack values: empty means unavailable, never zero.

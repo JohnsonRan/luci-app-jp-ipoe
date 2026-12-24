@@ -50,6 +50,10 @@ UDP_SPLIT_RULE="jp_ipoe_udp_rule"
 UDP_SPLIT_LOCAL_RULE="jp_ipoe_udp_local_rule"
 UDP_SPLIT_ROUTE="jp_ipoe_udp_route"
 MSS_CLAMP_NFT="/etc/nftables.d/61-jp-ipoe-mss-clamp.nft"
+# fw4 appends <chain>/*.nft in here to its own chains.
+EIF_RULE_DIR="/usr/share/nftables.d/chain-post"
+EIF_RULE_NAME="90-jp-ipoe-eif.nft"
+CGROUP_CONTROLLERS="/sys/fs/cgroup/cgroup.controllers"
 TCP_LIBERAL_SYSCTL="/etc/sysctl.d/90-jp-ipoe-tcp-liberal.conf"
 TCP_LIBERAL_PROC="/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal"
 
@@ -828,10 +832,93 @@ apply_mss_clamp() {
 	log "MSS clamping enabled for map-$MAPE_IFACE."
 }
 
-# Withdraw both includes before any explicit teardown reload. Either file may
+# With UDP Full Cone, psnat translates new inbound UDP flows of open mappings
+# and sets conntrack label 127 on them (PSNAT_EIF_LABEL), but fw4 still drops
+# them. psnat-sync refuses map-* devices, so accept them here. The rules end the
+# chains, after the user's own. Flows to a router service may need no DNAT.
+render_eif_rule() {
+	local dnat=""
+	[ "$1" != forward ] || dnat=" ct status dnat"
+	cat <<EOF
+# Managed by luci-app-jp-ipoe (UDP Full Cone); regenerated on Apply.
+iifname "map-$MAPE_IFACE" ip protocol udp ct direction original ct state new$dnat ct label 127 counter accept comment "jp-ipoe UDP Full Cone"
+EOF
+}
+
+# fw4 names the input chain after the zone.
+find_eif_input_chain() {
+	local section zone
+	section="$(resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE")" || return 1
+	zone="$(uci -q get "firewall.$section.name")"
+	case "$zone" in
+		''|*[!A-Za-z0-9_-]*) log_err "Cannot open UDP Full Cone in the firewall zone '$zone'."; return 1 ;;
+	esac
+	printf 'input_%s' "$zone"
+}
+
+# Remove the rules of all chains except those in $1, also of a renamed zone.
+prune_eif_rules() {
+	local keep="$1" file chain
+	for file in "$EIF_RULE_DIR"/*/"$EIF_RULE_NAME"; do
+		[ -e "$file" ] || continue
+		chain="${file%/*}"; chain="${chain##*/}"
+		list_contains keep "$chain" && continue
+		rm -f "$file" || return 1
+		EIF_RULES_CHANGED=1
+	done
+}
+
+# Sets EIF_RULES_CHANGED. In the start pipeline, bringup's fw4 reload loads them.
+write_eif_rules() {
+	local chains="" chain file content
+	EIF_RULES_CHANGED=0
+	if jp_ipoe_eif_enabled; then
+		chains="forward"
+		if [ -n "$SNAT_EIF_SERVICES" ]; then
+			chain="$(find_eif_input_chain)" || return 1
+			chains="$chains $chain"
+		fi
+	fi
+	prune_eif_rules "$chains" || return 1
+	for chain in $chains; do
+		file="$EIF_RULE_DIR/$chain/$EIF_RULE_NAME"
+		content="$(render_eif_rule "$chain")"
+		[ "$(cat "$file" 2>/dev/null)" != "$content" ] || continue
+		mkdir -p "${file%/*}" &&
+		printf '%s\n' "$content" > "$file.tmp" &&
+		mv "$file.tmp" "$file" || {
+			rm -f "$file.tmp"
+			log_err "Cannot write $file."
+			return 1
+		}
+		EIF_RULES_CHANGED=1
+	done
+}
+
+# Unchanged path: the SNAT helper has just switched EIF on or off. fw4 reload
+# reports success even if nft refused the ruleset, so check first. On failure,
+# remove the files so that no later reload fails on them. The next Apply then
+# tries again: it writes missing files, or finds a rule loaded that should be gone.
+refresh_eif_rules() {
+	local live
+	write_eif_rules || return 1
+	# A stopped firewall reads the files when it starts.
+	live="$(nft list table inet fw4 2>/dev/null)" || return 0
+	if [ "$EIF_RULES_CHANGED" != 1 ]; then
+		! jp_ipoe_eif_enabled || return 0
+		case "$live" in *"jp-ipoe UDP Full Cone"*) ;; *) return 0 ;; esac
+	fi
+	fw4 -q check >/dev/null 2>&1 && fw4 -q reload >/dev/null 2>&1 && return 0
+	prune_eif_rules ""
+	return 1
+}
+
+# Withdraw all includes before any explicit teardown reload. Any file may
 # be malformed, and a previous failed reload may have left only live chains.
 remove_managed_includes() {
-	if [ -e "$MSS_CLAMP_NFT" ] || [ -e "$UDP_SPLIT_NFT" ]; then
+	EIF_RULES_CHANGED=0
+	prune_eif_rules "" || return 1
+	if [ "$EIF_RULES_CHANGED" = 1 ] || [ -e "$MSS_CLAMP_NFT" ] || [ -e "$UDP_SPLIT_NFT" ]; then
 		rm -f "$MSS_CLAMP_NFT" "$UDP_SPLIT_NFT" || return 1
 	else
 		nft list chain inet fw4 jp_ipoe_mss_clamp >/dev/null 2>&1 ||
@@ -1180,6 +1267,44 @@ validate_interface_roles() {
 	}
 }
 
+# Refuse before any write what is known to fail later: an old psnat-ctl, or a rule
+# that keeps fw4 from loading, as nft rejects the whole ruleset for one statement
+# that the kernel does not support. The loaded module can still refuse the policy,
+# for example an old one after an upgrade; the SNAT helper reports that.
+validate_eif() {
+	local usage
+	usage="$(psnat-ctl --help 2>/dev/null)"
+	case "$usage" in
+		*--eif*) ;;
+		*) log_err "UDP Full Cone requires kmod-psnat and psnat-ctl 0.7.0 or later."; return 1 ;;
+	esac
+	printf 'table inet jp_ipoe_probe {\n\tchain forward {\n%s\n\t}\n}\n' "$(render_eif_rule forward)" |
+		nft -c -f - >/dev/null 2>&1 || {
+		log_err "UDP Full Cone requires a kernel with CONFIG_NF_CONNTRACK_LABELS."
+		return 1
+	}
+	case "$(uci -q get 'firewall.@defaults[0].auto_includes')" in
+		0|no|off|false|disabled)
+			log_err "UDP Full Cone requires the firewall option 'auto_includes', which is turned off."
+			return 1
+			;;
+	esac
+	[ -n "$SNAT_EIF_SERVICES" ] || return 0
+	case "$usage" in
+		*--eif-cgroups*) ;;
+		*) log_err "Full Cone for proxy services requires kmod-psnat and psnat-ctl 0.8.0 or later."; return 1 ;;
+	esac
+	jp_ipoe_eif_cgroups "$SNAT_EIF_SERVICES" >/dev/null || {
+		log_err "Invalid Full Cone service list '$SNAT_EIF_SERVICES': use letters, digits, dots, hyphens and underscores, and at most 255 bytes including 'services/' before each name."
+		return 1
+	}
+	[ -e "$CGROUP_CONTROLLERS" ] || {
+		log_err "Full Cone for proxy services requires cgroup v2."
+		return 1
+	}
+	find_eif_input_chain >/dev/null
+}
+
 validate_config() {
 	local port pppoe_split_sec
 
@@ -1235,7 +1360,8 @@ validate_config() {
 	fi
 
 	validate_interface_roles || return 1
-	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null
+	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null || return 1
+	! jp_ipoe_eif_enabled || validate_eif
 }
 
 # A retained UCI prefix can itself produce routes and prefix assignments.
@@ -1359,6 +1485,7 @@ apply_firewall_config() {
 	setup_firewall "$WAN6_IFACE" "$MAPE_IFACE" || return 1
 	setup_pppoe_fallback_metrics || return 1
 	apply_mss_clamp || return 1
+	write_eif_rules || return 1
 	apply_udp_split
 }
 
@@ -1571,9 +1698,9 @@ EOF
 		  psnat-ctl get --ifname "map-$MAPE_IFACE" >/dev/null 2>&1; }
 )
 
-# dont_snat_to is consumed by the SNAT helper at bringup, never written to
-# UCI, so configuration_is_current cannot see a changed reservation. Rebuild
-# the live table in one nft transaction; no interface or service restarts.
+# dont_snat_to and the snat_* options are consumed by the SNAT helper at
+# bringup, never written to UCI, so configuration_is_current cannot see them
+# change. Rebuild the live SNAT; no interface or service restarts.
 refresh_snat_reservations() {
 	sh /usr/libexec/jp-ipoe-forward refresh_snat
 }
@@ -1597,6 +1724,8 @@ describe_active_snat() {
 		kmod-eim) echo "kernel module SNAT with UDP EIM on" ;;
 		kmod-ecmp) echo "kernel module SNAT with ECMP on" ;;
 		kmod-eim-ecmp) echo "kernel module SNAT with UDP EIM on and ECMP on" ;;
+		kmod-eif) echo "kernel module SNAT with UDP Full Cone on" ;;
+		kmod-eif-ecmp) echo "kernel module SNAT with UDP Full Cone on and ECMP on" ;;
 		none) echo "no SNAT" ;;
 		*) echo "an SNAT backend that could not be determined (see the Status tab)" ;;
 	esac
@@ -1763,6 +1892,10 @@ cmd_start() {
 		uci commit jp_ipoe || { log_err "Failed to save JP IPoE settings."; return 1; }
 		refresh_snat_reservations >/dev/null || {
 			log_err "Settings are saved but not applied to the running SNAT; new outbound connections use $(describe_active_snat). Fix the error above and apply again, or use Force Reconnect / Repair."
+			return 1
+		}
+		refresh_eif_rules || {
+			log_err "Settings are saved, but the firewall could not load the change to the UDP Full Cone rules. Fix the firewall configuration and apply again."
 			return 1
 		}
 		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }

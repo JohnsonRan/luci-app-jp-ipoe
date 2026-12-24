@@ -22,47 +22,23 @@ load_reserved_ports() {
 }
 
 load_snat_backend() {
-	local loaded=0
-	if [ -n "${JP_IPOE_SNAT_BACKEND:-}" ]; then
-		SNAT_BACKEND="$JP_IPOE_SNAT_BACKEND"
-	elif command -v config_load >/dev/null 2>&1 &&
-		command -v config_get >/dev/null 2>&1; then
+	SNAT_BACKEND=""; SNAT_EIM=""; SNAT_EIF=""; SNAT_ECMP=""; SNAT_EIF_SERVICES=""
+	if command -v config_load >/dev/null 2>&1; then
 		config_load jp_ipoe
-		loaded=1
 		config_get SNAT_BACKEND config snat_backend "nft"
-	else
-		SNAT_BACKEND="nft"
-	fi
-	[ -n "$SNAT_BACKEND" ] || SNAT_BACKEND="nft"
-
-	if [ -n "${JP_IPOE_SNAT_EIM:-}" ]; then
-		SNAT_EIM="$JP_IPOE_SNAT_EIM"
-	elif command -v config_load >/dev/null 2>&1 &&
-		command -v config_get_bool >/dev/null 2>&1; then
-		[ "$loaded" = 1 ] || config_load jp_ipoe
 		config_get_bool SNAT_EIM config snat_eim "0"
-	else
-		SNAT_EIM="0"
-	fi
-	# config_get_bool already yields 0/1; case also normalizes JP_IPOE_SNAT_EIM.
-	case "$SNAT_EIM" in
-		1|on|true|yes|enabled) SNAT_EIM="1" ;;
-		*) SNAT_EIM="0" ;;
-	esac
-
-	if [ -n "${JP_IPOE_SNAT_ECMP:-}" ]; then
-		SNAT_ECMP="$JP_IPOE_SNAT_ECMP"
-	elif command -v config_load >/dev/null 2>&1 &&
-		command -v config_get_bool >/dev/null 2>&1; then
-		[ "$loaded" = 1 ] || config_load jp_ipoe
+		config_get_bool SNAT_EIF config snat_eif "0"
 		config_get_bool SNAT_ECMP config snat_ecmp "0"
-	else
-		SNAT_ECMP="0"
+		config_get SNAT_EIF_SERVICES config snat_eif_service ""
 	fi
-	case "$SNAT_ECMP" in
-		1|on|true|yes|enabled) SNAT_ECMP="1" ;;
-		*) SNAT_ECMP="0" ;;
-	esac
+	# tests/snat-backend-switch.py has no UCI and sets these instead.
+	SNAT_BACKEND="${JP_IPOE_SNAT_BACKEND:-${SNAT_BACKEND:-nft}}"
+	SNAT_EIM="${JP_IPOE_SNAT_EIM:-${SNAT_EIM:-0}}"
+	SNAT_EIF="${JP_IPOE_SNAT_EIF:-${SNAT_EIF:-0}}"
+	SNAT_ECMP="${JP_IPOE_SNAT_ECMP:-${SNAT_ECMP:-0}}"
+	SNAT_EIF_SERVICES="${JP_IPOE_SNAT_EIF_SERVICES:-$SNAT_EIF_SERVICES}"
+	# EIF opens the mappings that EIM keeps; psnat refuses it alone.
+	[ "$SNAT_EIM" = 1 ] || SNAT_EIF=0
 }
 
 build_ranges() {
@@ -167,11 +143,17 @@ withdraw_kmod_behind_nft() {
 	return 1
 }
 
-# The backend that maps new connections on <link> now: nft, kmod, kmod-eim,
-# kmod-ecmp, kmod-eim-ecmp, none or unknown. The nft table wins while it exists
-# (priority 0 < 90).
+# True if a `psnat-ctl get` text line ($1) has the token $2, e.g. eim=udp.
+policy_has() {
+	case " $1 " in *" $2 "*) return 0 ;; esac
+	return 1
+}
+
+# The backend that maps new connections on <link> now: nft, none, unknown, or
+# kmod with the suffix -eim or -eif (which includes EIM), then -ecmp. The nft
+# table wins while it exists (priority 0 < 90).
 active_backend() {
-	local get_out has_eim=0 has_ecmp=0
+	local get_out features=""
 	nft_table_state "$(table_name "$1")"
 	case $? in
 		0) echo nft; return 0 ;;
@@ -183,22 +165,18 @@ active_backend() {
 		2) echo unknown; return 0 ;;
 	esac
 	get_out="$(psnat-ctl get --ifname "$2" 2>/dev/null)" || { echo unknown; return 0; }
-	case " $get_out " in *" eim=udp "*) has_eim=1 ;; esac
-	case " $get_out " in *" ecmp=on "*) has_ecmp=1 ;; esac
-	if [ "$has_eim" = 1 ] && [ "$has_ecmp" = 1 ]; then
-		echo kmod-eim-ecmp
-	elif [ "$has_eim" = 1 ]; then
-		echo kmod-eim
-	elif [ "$has_ecmp" = 1 ]; then
-		echo kmod-ecmp
-	else
-		echo kmod
+	if policy_has "$get_out" eif=udp; then
+		features="-eif"
+	elif policy_has "$get_out" eim=udp; then
+		features="-eim"
 	fi
+	policy_has "$get_out" ecmp=on && features="$features-ecmp"
+	echo "kmod$features"
 }
 
 apply_rules() {
 	local cfg="$1" link="$2" snat_ip="$3" portsets="$4"
-	local nft_table range port index proto get_out
+	local nft_table range port index proto get_out cgroups="" missing=""
 
 	load_snat_backend
 	case "$SNAT_BACKEND" in
@@ -226,6 +204,14 @@ apply_rules() {
 		set -- set --ifname "$link" --ip "$snat_ip" --ports "$portsets"
 		[ -n "$DONT_SNAT_TO" ] && set -- "$@" --reserve "$DONT_SNAT_TO"
 		[ "$SNAT_EIM" = 1 ] && set -- "$@" --eim
+		if [ "$SNAT_EIF" = 1 ]; then
+			cgroups="$(jp_ipoe_eif_cgroups "$SNAT_EIF_SERVICES")" || {
+				echo "ERROR: Invalid Full Cone service list '$SNAT_EIF_SERVICES'." >&2
+				return 1
+			}
+			set -- "$@" --eif
+			[ -n "$cgroups" ] && set -- "$@" --eif-cgroups "$cgroups"
+		fi
 		[ "$SNAT_ECMP" = 1 ] && set -- "$@" --ecmp
 		psnat-ctl "$@" >/dev/null || {
 			echo "ERROR: psnat-ctl could not set the kernel SNAT policy for $link." >&2
@@ -233,25 +219,19 @@ apply_rules() {
 		}
 		if [ "$SNAT_EIM" = 1 ] || [ "$SNAT_ECMP" = 1 ]; then
 			get_out="$(psnat-ctl get --ifname "$link" 2>/dev/null)" || get_out=""
-			if [ "$SNAT_EIM" = 1 ]; then
-				case " $get_out " in
-					*" eim=udp "*) ;;
-					*)
-						echo "ERROR: Kernel SNAT policy for $link did not enable UDP Endpoint-Independent Mapping." >&2
-						withdraw_kmod_behind_nft "$nft_table" "$link"
-						return 1
-						;;
-				esac
+			if [ "$SNAT_EIM" = 1 ] && ! policy_has "$get_out" eim=udp; then
+				missing="UDP Endpoint-Independent Mapping"
+			elif [ "$SNAT_EIF" = 1 ] && ! policy_has "$get_out" eif=udp; then
+				missing="UDP Full Cone"
+			elif [ -n "$cgroups" ] && ! policy_has "$get_out" "eif_cgroups=$cgroups"; then
+				missing="UDP Full Cone for the listed services"
+			elif [ "$SNAT_ECMP" = 1 ] && ! policy_has "$get_out" ecmp=on; then
+				missing="ECMP optimization"
 			fi
-			if [ "$SNAT_ECMP" = 1 ]; then
-				case " $get_out " in
-					*" ecmp=on "*) ;;
-					*)
-						echo "ERROR: Kernel SNAT policy for $link did not enable ECMP optimization." >&2
-						withdraw_kmod_behind_nft "$nft_table" "$link"
-						return 1
-						;;
-				esac
+			if [ -n "$missing" ]; then
+				echo "ERROR: Kernel SNAT policy for $link did not enable $missing." >&2
+				withdraw_kmod_behind_nft "$nft_table" "$link"
+				return 1
 			fi
 		fi
 		# psnat runs at priority 90 (NF_IP_PRI_NAT_SRC - 10); remove any

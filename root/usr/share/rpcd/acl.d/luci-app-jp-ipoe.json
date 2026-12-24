@@ -15,7 +15,8 @@
 				"/usr/sbin/jp-ipoe-setup": [ "exec" ]
 			},
 			"ubus": {
-				"uci": [ "commit" ]
+				"uci": [ "commit" ],
+				"service": [ "list" ]
 			},
 			"uci": [ "jp_ipoe" ]
 		}

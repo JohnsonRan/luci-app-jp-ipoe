@@ -15,7 +15,10 @@ firmware images; the SDK instructions below are for build checks.
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
 checks, executes `tests/snat-collision.py`, `tests/mss-clamp.sh` and
 `tests/pppoe-return.sh` in isolated Linux network namespaces, and calls
-`openwrt-psnat`'s KVM VM workflow to test `tests/snat-backend-switch.py`.
+`openwrt-psnat`'s KVM VM workflow to test `tests/snat-backend-switch.py`. That
+workflow downloads a prebuilt VM kernel. While `openwrt-psnat` is still building a
+new one on `main`, the CI waits up to 30 minutes for it, instead of building the
+same kernel again.
 For manual package builds, use an SDK matching the target
 firmware and configured package feeds. The supported runtime baseline is OpenWrt
 25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish
@@ -385,20 +388,74 @@ When `snat_backend` is set to `'kmod'` and the optional `kmod-psnat` +
 `jpipoe_<cfg>`'s `0`) via `psnat-ctl set` before removing any existing
 `jpipoe_<cfg>` table, and conversely installs `jpipoe_<cfg>` before calling
 `psnat-ctl del` when switching back to `nft`, avoiding any un-NATted window.
-When `snat_eim` or `snat_ecmp` is enabled (`1`) alongside `'kmod'`, `jp-ipoe-map-nft` passes
-`--eim` / `--ecmp` to `psnat-ctl set`, then verifies `psnat-ctl get --ifname`
-reports `eim=udp` / `ecmp=on` before removing any existing `jpipoe_<cfg>` table.
-The switch is not a transaction. If the new policy cannot be kept (the EIM/ECMP
+When `snat_eim`, `snat_eif` or `snat_ecmp` is enabled (`1`) alongside `'kmod'`, `jp-ipoe-map-nft`
+passes `--eim` / `--eif` / `--ecmp` to `psnat-ctl set`, then verifies `psnat-ctl get --ifname`
+reports `eim=udp` / `eif=udp` / `ecmp=on` before removing any existing `jpipoe_<cfg>` table.
+The switch is not a transaction. If the new policy cannot be kept (the feature
 readback fails, or the `jpipoe_<cfg>` table cannot be removed) and that table is
 confirmed present, the helper withdraws the policy: the table still maps every new
 connection first, so this leaves no gap and restores the previous nft-only state.
 With no table, or an unreadable nft state, the policy may be the only SNAT and
 stays. A failed `nft -f` leaves the previous rules in place.
-Changing `snat_eim` or `snat_ecmp` takes effect hot via `refresh_snat_reservations` without
-restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off` and `ecmp=on|off` from `psnat-ctl get`
-and `eim_*` / `ecmp_*` counters from `psnat-ctl stats` for the Status tab. If
+Changing a `snat_*` option takes effect hot via `refresh_snat_reservations` without
+restarting MAP-E. `jp-ipoe-info` parses `eim=udp|off`, `eif=udp`, `eif_cgroups=` and
+`ecmp=on|off` from `psnat-ctl get` and `eim_*` / `ecmp_*` counters from
+`psnat-ctl stats` for the Status tab. If
 `psnat-ctl` is missing or the module is not loaded, `validate_config` and
 `apply_rules` abort before changing live state.
+
+### UDP Full Cone
+
+LuCI shows `snat_eim` and `snat_eif` as one **UDP NAT Type**, because psnat
+refuses `--eif` (endpoint-independent filtering, 0.7.0+) without `--eim`.
+`snat_eif` has no effect without `snat_eim=1` and `snat_backend='kmod'`
+(`jp_ipoe_eif_enabled`).
+
+psnat reverses the translation of new inbound UDP flows to an open mapping and
+sets conntrack label 127 on them, but fw4 still drops them. `psnat-sync` manages
+accept rules for its own policies and refuses `map-*` devices, so
+`write_eif_rules` installs them here as
+`/usr/share/nftables.d/chain-post/<chain>/90-jp-ipoe-eif.nft`. fw4 appends these
+to its own chains, after the user's rules and before the final reject. This
+needs its `auto_includes` option, which is on by default. Label 127 is reserved
+for psnat: do not set it in other rules.
+
+- `forward`: flows to LAN hosts, which always have `ct status dnat`.
+- `input_<zone>`, only with `snat_eif_service`: flows to router services. A
+  service that sends from a port of the pool needs no DNAT, so the rule matches
+  the label alone. The zone comes from `resolve_ipoe_firewall_zone`.
+
+`snat_eif_service` lists procd services. `jp_ipoe_eif_cgroups` turns them into
+`--eif-cgroups services/<name>,...` (0.8.0+, at most 255 bytes). psnat compares
+the cgroup of the sending socket, so a service may restart at any time. The
+write ACL grants ubus `service list` for the suggestions in LuCI; without it the
+name can still be typed.
+
+`validate_eif` refuses missing requirements before any write: `--eif` and
+`--eif-cgroups` in the `psnat-ctl` usage text, conntrack label support,
+`auto_includes`, a valid list, cgroup v2 and a usable zone name. It does not ask
+the loaded module, which can still refuse the policy, for example if an old one
+is loaded after an upgrade or the kernel has no socket cgroups. It probes the
+label with `nft -c`, because one unsupported statement makes nft reject the whole
+fw4 ruleset. The helper then reads back `eif=udp` and `eif_cgroups=` from the
+kernel.
+
+The full pipeline writes the rules in `apply_firewall_config` for bringup's `fw4
+reload`. The unchanged path calls `refresh_eif_rules` after the SNAT refresh. It
+reloads fw4 only if a file changed, and runs `fw4 check` first, because `fw4
+reload` hides nft errors. If that fails, it removes the files and fails the
+Apply, so that later reloads work. The next Apply tries again, also if Full Cone
+is off by then and only the loaded rule is left. A stopped firewall is left alone
+and reads the files when it starts. Changing the zone name needs another Apply.
+`remove_managed_includes` removes the rules in every chain, whatever the current
+settings are.
+
+Changing the UDP NAT type, ECMP, the address or the port set closes all open
+mappings to new remote hosts. Adding or removing a port forward changes the port
+set, too. A mapping opens again with the first packet of a new conntrack entry,
+so a socket that only keeps talking to known hosts stays closed until it contacts
+another one or its entry expires. An identical refresh and a changed service list
+keep the mappings, except those of removed services.
 
 ### MediaTek vendor HNAT
 
@@ -675,7 +732,10 @@ firewall enforcement, and strict `rp_filter=1` with `src_valid_mark=1`.
 `python3 tests/snat-backend-switch.py --ctl /path/to/psnat-ctl` needs a
 kernel with `psnat.ko` loaded (and `CONFIG_NFT_NUMGEN`), so it prints SKIP
 on a plain host. It runs the real helper's apply nft → kmod → nft (including the
-UDP EIM toggle) and teardown in three namespaces.
+UDP EIM, Full Cone and ECMP toggles) and teardown in three namespaces. The Full
+Cone check sends from a remote port that nobody contacted, through copies of the
+fw4 rules above, to a LAN host and to a service in its own cgroup. It needs
+psnat 0.8.0+; the mocked suite compares the copies with `render_eif_rule`.
 After each switch, a connection opened earlier must keep its mapped port, and
 new connections must use the configured backend: psnat's `selected` counter
 counts every new flow the module maps and none that nft maps. It also checks

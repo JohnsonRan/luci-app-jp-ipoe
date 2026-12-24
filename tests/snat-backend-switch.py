@@ -11,7 +11,8 @@ new connections must take the configured backend. psnat's "selected"
 counter tells the two apart: it counts every new flow the module maps and
 none that nft maps. It also shows why Apply must not trust "the kernel policy
 exists" alone: while the priority-0 nft table exists, nft still maps every
-new connection.
+new connection. With UDP Full Cone, a remote port that nobody contacted must
+reach a LAN host and a listed router service through the package's fw4 rules.
 """
 import argparse
 import json
@@ -22,6 +23,7 @@ import selectors
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +84,13 @@ for line in sys.stdin:
             u.sendto(b"?", ("198.51.100.1", 9002)); r2 = u.recv(64).decode()
             u.close()
             out = [r1, r2]
+        elif op == "udp_open":
+            u = held["udp"] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3)
+            u.sendto(b"?", ("198.51.100.1", 9001)); out = u.recv(64).decode()
+        elif op == "udp_recv":
+            held["udp"].settimeout(req["timeout"])
+            try: out = held["udp"].recv(64).decode()
+            except socket.timeout: out = ""
         elif op == "new_tcp":
             out = []
             for _ in range(req["n"]):
@@ -97,6 +106,32 @@ append() { local old; eval "old=\"\${$1-}\""; eval "$1=\"\$old\${old:+\${3:- }}\
 list_contains() { local value; eval "value=\"\${$1-}\""; case " $value " in *" $2 "*) return 0;; *) return 1;; esac; }
 jp_forward_select() { return 0; }
 load_reserved_ports() { DONT_SNAT_TO=''; }
+jp_ipoe_eif_cgroups() { printf '%s' "${1:+services/$1}"; }
+'''
+
+# A sender that the LAN side never contacted: same host, new port.
+VISITOR = r'''
+import socket, sys
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("198.51.100.1", 0))
+u.sendto(b"visitor", (sys.argv[1], int(sys.argv[2])))
+'''
+
+# fw4 in short, with the rules of render_eif_rule in jp-ipoe-setup.
+FIREWALL = r'''
+table inet eif_fw {
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		oifname "map-test" accept
+		ct state established,related accept
+iifname "map-test" ip protocol udp ct direction original ct state new ct status dnat ct label 127 counter accept comment "jp-ipoe UDP Full Cone"
+	}
+	chain input_wan {
+		type filter hook input priority filter; policy drop;
+		iifname != "map-test" accept
+		ct state established,related accept
+iifname "map-test" ip protocol udp ct direction original ct state new ct label 127 counter accept comment "jp-ipoe UDP Full Cone"
+	}
+}
 '''
 
 
@@ -122,6 +157,7 @@ class Lab:
         prefix = 'jpsw-' + uuid.uuid4().hex[:6]
         self.lan, self.router, self.wan = prefix + '-l', prefix + '-r', prefix + '-w'
         self.owned, self.procs = [], []
+        self.service, self.cgroups = prefix, None
 
     def ns(self, ns, *args, input=None, check_rc=True):
         return command('ip', 'netns', 'exec', ns, *args, input=input, check_rc=check_rc)
@@ -158,18 +194,31 @@ class Lab:
         self.procs.append(proc)
         return proc
 
-    def call(self, **req):
-        self.client.stdin.write(json.dumps(req) + '\n'); self.client.stdin.flush()
-        res = json.loads(self.client.stdout.readline())
+    def spawn_service(self):
+        """CLIENT on the router, in the cgroup of a procd service instance."""
+        self.cgroups = Path(tempfile.mkdtemp(prefix='jpsw-'))
+        command('mount', '-t', 'cgroup2', 'none', str(self.cgroups))
+        path = self.cgroups / 'services' / self.service / 'instance1'
+        path.mkdir(parents=True)
+        proc = self.spawn(self.router, CLIENT, stdin=subprocess.PIPE)
+        (path / 'cgroup.procs').write_text(str(proc.pid))
+        return proc
+
+    def call(self, proc=None, **req):
+        proc = proc or self.client
+        proc.stdin.write(json.dumps(req) + '\n'); proc.stdin.flush()
+        res = json.loads(proc.stdout.readline())
         check(res['ok'], 'client %s failed: %s' % (req, res.get('error')))
         return res['out']
 
-    def helper(self, action, backend='', eim=False, ecmp=False, expect_fail=False):
+    def helper(self, action, backend='', eim=False, ecmp=False, eif=False, services='',
+               expect_fail=False):
         call = ("apply_rules test map-test %s '%s'" % (PUBLIC, PORTSETS)
                 if action == 'apply' else 'teardown_rules test')
         script = (self.functions +
-                  '\nJP_IPOE_SNAT_BACKEND=%s\nJP_IPOE_SNAT_EIM=%s\nJP_IPOE_SNAT_ECMP=%s\n%s\n' %
-                  (backend, '1' if eim else '0', '1' if ecmp else '0', call))
+                  '\nJP_IPOE_SNAT_BACKEND=%s\nJP_IPOE_SNAT_EIM=%d\nJP_IPOE_SNAT_ECMP=%d\n'
+                  'JP_IPOE_SNAT_EIF=%d\nJP_IPOE_SNAT_EIF_SERVICES=%s\n%s\n' %
+                  (backend, eim, ecmp, eif, services, call))
         res = subprocess.run(['ip', 'netns', 'exec', self.router, 'sh', '-s'], input=script,
                              text=True, capture_output=True, timeout=30, env=self.env)
         if expect_fail:
@@ -201,9 +250,21 @@ class Lab:
             check(ip == PUBLIC and int(port) in ALLOWED, 'unexpected mapping %s' % peer)
         return self.selected() - before
 
+    def visitor_reaches(self, proc=None, expected=True):
+        """Open a mapping, then send to it from a remote port it never used."""
+        ip, port = self.call(proc, op='udp_open').split(':')
+        check(ip == PUBLIC and int(port) in ALLOWED, 'unexpected mapping %s:%s' % (ip, port))
+        self.ns(self.wan, sys.executable, '-c', VISITOR, ip, port)
+        return self.call(proc, op='udp_recv', timeout=3 if expected else 0.5) == 'visitor'
+
     def cleanup(self):
         for proc in self.procs:
             proc.kill(); proc.wait()
+        if self.cgroups:
+            path = self.cgroups / 'services' / self.service
+            command('rmdir', str(path / 'instance1'), str(path), check_rc=False)
+            command('umount', str(self.cgroups), check_rc=False)
+            command('rmdir', str(self.cgroups), check_rc=False)
         for ns in reversed(self.owned):
             command('ip', 'netns', 'delete', ns, check_rc=False)
 
@@ -277,6 +338,31 @@ def main():
         check(json.loads(lab.ctl('--json', 'stats').stdout).get('ecmp_dsts_active') == 0,
               'expected ecmp_dsts_active=0 after ECMP disable drain')
         print('PASS: kmod --ecmp toggle preserves existing flows and drains cleanly on disable')
+
+        # The MAP device owns the public address, as in the protocol handler.
+        command('ip', '-n', lab.router, 'addr', 'add', PUBLIC + '/32', 'dev', 'map-test')
+        lab.ns(lab.router, 'nft', '-f', '-', input=FIREWALL)
+        service = lab.spawn_service()
+        lab.helper('apply', 'kmod', eim=True)
+        check(not lab.visitor_reaches(expected=False), 'EIM alone let an unknown remote port in')
+        lab.helper('apply', 'kmod', eim=True, eif=True)
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eif_udp') is True and 'eif_cgroups' not in pol,
+              'expected eif_udp=true without services, got %r' % (pol,))
+        check(lab.visitor_reaches(), 'Full Cone did not reach the LAN host')
+        check(not lab.visitor_reaches(service, expected=False), 'Full Cone opened an unlisted service')
+        lab.helper('apply', 'kmod', eim=True, eif=True, ecmp=True, services=lab.service)
+        pol = json.loads(lab.ctl('--json', 'get', '--ifname', 'map-test').stdout)
+        check(pol.get('eif_cgroups') == ['services/' + lab.service] and pol.get('ecmp') is True,
+              'expected eif_cgroups and ecmp, got %r' % (pol,))
+        check(lab.visitor_reaches(service), 'Full Cone did not reach the listed router service')
+        check(lab.visitor_reaches(), 'listing a service closed Full Cone for the LAN')
+        check(lab.call(op='ask', name='a') == a, 'nft-mapped connection changed on eif enable')
+        check(lab.call(op='ask', name='b') == b, 'kmod-mapped connection changed on eif enable')
+        lab.helper('apply', 'kmod', eim=True)
+        check(not lab.visitor_reaches(expected=False), 'disabling EIF left inbound UDP open')
+        lab.ns(lab.router, 'nft', 'delete', 'table', 'inet', 'eif_fw')
+        print('PASS: kmod --eif opens mappings of LAN hosts and listed router services only')
 
         lab.helper('apply', 'nft')
         check(lab.state() == (True, False), 'nft switchback state %s' % (lab.state(),))
