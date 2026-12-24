@@ -1799,7 +1799,7 @@ grep -q EIF "$TEST_TMP/uci-log" || fail eif-rules-skipped
 [ "$(grep -c PIPELINE "$TEST_TMP/uci-log")" = 0 ] || fail redundant-apply
 refresh_eif_rules() { return 1; }
 cmd_start 2> "$TEST_TMP/refresh-err" && fail hidden-eif-failure
-grep -q '^ERROR: Settings are saved, but the UDP Full Cone firewall rules' "$TEST_TMP/refresh-err" || fail missing-eif-error
+grep -q '^ERROR: Settings are saved, but the firewall could not load the change to the UDP Full Cone rules' "$TEST_TMP/refresh-err" || fail missing-eif-error
 refresh_eif_rules() { :; }
 refresh_snat_reservations() { echo 'ERROR: helper detail' >&2; return 1; }
 # A failed refresh can leave the previous backend running: name the one the
@@ -2746,6 +2746,9 @@ exit 0
     { getElementById: id => elements[id] },
     rpcMock, uciMock, { confirm: () => true, setTimeout: (fn) => fn() }
   );
+  // The mock rejects service.list, as rpcd does without write access.
+  await view.load();
+  assert.deepEqual(view.services, {}, 'the form loads without the service list');
   view.forwardBusy = true;
   view.confirmForward([]);
   assert.equal(notifications, 1);
@@ -3174,7 +3177,8 @@ FORWARD="$EIF_RULE_DIR/forward/$EIF_RULE_NAME"; INPUT="$EIF_RULE_DIR/input_uplin
 resolve_ipoe_firewall_zone() { echo zone1; }
 uci() { [ "$*" = '-q get firewall.zone1.name' ] || fail "unexpected uci $*"; echo "$ZONE"; }
 fw4() { echo "fw4 $*" >> "$L"; [ "$*" != "$BROKEN" ]; }
-nft() { return 1; }
+LIVE=''
+nft() { [ "$*" = 'list table inet fw4' ] && [ "$LIVE" != stopped ] && echo "$LIVE"; }
 refresh() { : > "$L"; refresh_eif_rules; }
 MAPE_IFACE=wan6mape; WAN6_IFACE=wan6
 SNAT_BACKEND=nft; SNAT_EIM=1; SNAT_EIF=1; SNAT_EIF_SERVICES=''
@@ -3210,7 +3214,18 @@ for BROKEN in '-q check' '-q reload'; do
 done
 BROKEN=''
 refresh && grep -q 'map-ip4map' "$FORWARD" || fail retry
-SNAT_EIF=0
+# A rule that a failed Apply left loaded goes away with the next one.
+SNAT_EIF=0; LIVE='comment "jp-ipoe UDP Full Cone"'; BROKEN='-q check'
+refresh && fail "hidden failure when disabling"
+[ ! -e "$FORWARD" ] || fail disable-kept-file
+BROKEN=''
+refresh && grep -Fxq 'fw4 -q reload' "$L" || fail disable-retry
+LIVE=''
+refresh && [ ! -s "$L" ] || fail disabled-needless-reload
+# A stopped firewall is not started, and is no error.
+SNAT_EIF=1; LIVE=stopped
+refresh && [ ! -s "$L" ] && [ -e "$FORWARD" ] || fail stopped-firewall
+LIVE=''; SNAT_EIF=0
 refresh && [ -s "$L" ] && [ ! -e "$FORWARD" ] || fail disable
 # The pipeline only writes the rules: bringup reloads fw4 once for everything.
 SNAT_EIF=1; SNAT_EIF_SERVICES=my-proxy; : > "$L"
@@ -3490,7 +3505,13 @@ PATH="/usr/bin:/bin" validate_config || fail nft-ignores-snat-eim
 # the option takes effect.
 CGROUP_CONTROLLERS="$TEST_TMP/cgroup.controllers"; rm -f "$CGROUP_CONTROLLERS"
 nft() { [ "$*" = '-c -f -' ] || fail "unexpected nft $*"; grep -q 'ct label 127' && [ "\${NFT_LABELS:-1}" = 1 ]; }
-uci() { [ "$*" = '-q get firewall.uplink.name' ] || fail "unexpected uci $*"; echo "$ZONE"; }
+uci() {
+ case "$*" in
+  '-q get firewall.uplink.name') echo "$ZONE" ;;
+  '-q get firewall.@defaults[0].auto_includes') echo "$AUTO_INCLUDES" ;;
+  *) fail "unexpected uci $*" ;;
+ esac
+}
 eif_check() { # <expected error, or empty> : validate with the current DB
  jp_ipoe_config_load
  if PATH="$CTL_DIR2:$PATH" validate_config 2>"$TEST_TMP/val-err"; then [ -z "$1" ] || fail "accepted: $1"
@@ -3507,6 +3528,13 @@ eif_check '0.7.0 or later'
 CTL_USAGE='--eif'
 NFT_LABELS=0; eif_check CONFIG_NF_CONNTRACK_LABELS
 NFT_LABELS=1; eif_check ''
+AUTO_INCLUDES=0; eif_check auto_includes
+AUTO_INCLUDES=1; eif_check ''
+# A name that cannot be a device is not blamed on the kernel.
+old_iface="$DB_jp_ipoe_config_mape_iface"; DB_jp_ipoe_config_mape_iface='bad"name'; NFT_LABELS=0
+eif_check 'interface'
+grep -q CONFIG_NF "$TEST_TMP/val-err" && fail misleading-label-error
+DB_jp_ipoe_config_mape_iface="$old_iface"; NFT_LABELS=1
 DB_jp_ipoe_config_snat_eif_service=my-proxy
 eif_check '0.8.0 or later'
 CTL_USAGE='--eif --eif-cgroups'

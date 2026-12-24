@@ -414,7 +414,8 @@ accept rules for its own policies and refuses `map-*` devices, so
 `write_eif_rules` installs them here as
 `/usr/share/nftables.d/chain-post/<chain>/90-jp-ipoe-eif.nft`. fw4 appends these
 to its own chains, after the user's rules and before the final reject. This
-needs its `auto_includes` option, which is on by default.
+needs its `auto_includes` option, which is on by default. Label 127 is reserved
+for psnat: do not set it in other rules.
 
 - `forward`: flows to LAN hosts, which always have `ct status dnat`.
 - `input_<zone>`, only with `snat_eif_service`: flows to router services. A
@@ -428,22 +429,30 @@ write ACL grants ubus `service list` for the suggestions in LuCI; without it the
 name can still be typed.
 
 `validate_eif` refuses missing requirements before any write: `--eif` and
-`--eif-cgroups` in the `psnat-ctl` usage text, conntrack label support, a valid
-list, cgroup v2 and a usable zone name. It probes the label with `nft -c`,
-because one unsupported statement makes nft reject the whole fw4 ruleset. The
-helper then reads back `eif=udp` and `eif_cgroups=` from the kernel.
+`--eif-cgroups` in the `psnat-ctl` usage text, conntrack label support,
+`auto_includes`, a valid list, cgroup v2 and a usable zone name. It does not ask
+the loaded module, which can still refuse the policy, for example if an old one
+is loaded after an upgrade or the kernel has no socket cgroups. It probes the
+label with `nft -c`, because one unsupported statement makes nft reject the whole
+fw4 ruleset. The helper then reads back `eif=udp` and `eif_cgroups=` from the
+kernel.
 
 The full pipeline writes the rules in `apply_firewall_config` for bringup's `fw4
 reload`. The unchanged path calls `refresh_eif_rules` after the SNAT refresh. It
 reloads fw4 only if a file changed, and runs `fw4 check` first, because `fw4
 reload` hides nft errors. If that fails, it removes the files and fails the
-Apply, so that later reloads work and the next Apply tries again. Changing the
-zone name needs another Apply. `remove_managed_includes` removes the rules in
-every chain, whatever the current settings are.
+Apply, so that later reloads work. The next Apply tries again, also if Full Cone
+is off by then and only the loaded rule is left. A stopped firewall is left alone
+and reads the files when it starts. Changing the zone name needs another Apply.
+`remove_managed_includes` removes the rules in every chain, whatever the current
+settings are.
 
-A changed policy closes all open mappings until the LAN host or service sends
-again. That includes a changed port set, so adding or removing a port forward
-does this too. An identical refresh does not.
+Changing the UDP NAT type, ECMP, the address or the port set closes all open
+mappings to new remote hosts. Adding or removing a port forward changes the port
+set, too. A mapping opens again with the first packet of a new conntrack entry,
+so a socket that only keeps talking to known hosts stays closed until it contacts
+another one or its entry expires. An identical refresh and a changed service list
+keep the mappings, except those of removed services.
 
 ### MediaTek vendor HNAT
 

@@ -896,11 +896,18 @@ write_eif_rules() {
 }
 
 # Unchanged path: the SNAT helper has just switched EIF on or off. fw4 reload
-# reports success even if nft refused the ruleset, so check first. Without the
-# files, no later reload can fail on them and the next Apply tries again.
+# reports success even if nft refused the ruleset, so check first. On failure,
+# remove the files so that no later reload fails on them. The next Apply then
+# tries again: it writes missing files, or finds a rule loaded that should be gone.
 refresh_eif_rules() {
+	local live
 	write_eif_rules || return 1
-	[ "$EIF_RULES_CHANGED" = 1 ] || return 0
+	# A stopped firewall reads the files when it starts.
+	live="$(nft list table inet fw4 2>/dev/null)" || return 0
+	if [ "$EIF_RULES_CHANGED" != 1 ]; then
+		! jp_ipoe_eif_enabled || return 0
+		case "$live" in *"jp-ipoe UDP Full Cone"*) ;; *) return 0 ;; esac
+	fi
 	fw4 -q check >/dev/null 2>&1 && fw4 -q reload >/dev/null 2>&1 && return 0
 	prune_eif_rules ""
 	return 1
@@ -1260,9 +1267,10 @@ validate_interface_roles() {
 	}
 }
 
-# Refuse before any write what psnat-ctl would refuse in the protocol handler,
-# or what would keep fw4 from loading: nft rejects the whole ruleset for one
-# statement that the kernel does not support.
+# Refuse before any write what is known to fail later: an old psnat-ctl, or a rule
+# that keeps fw4 from loading, as nft rejects the whole ruleset for one statement
+# that the kernel does not support. The loaded module can still refuse the policy,
+# for example an old one after an upgrade; the SNAT helper reports that.
 validate_eif() {
 	local usage
 	usage="$(psnat-ctl --help 2>/dev/null)"
@@ -1275,6 +1283,12 @@ validate_eif() {
 		log_err "UDP Full Cone requires a kernel with CONFIG_NF_CONNTRACK_LABELS."
 		return 1
 	}
+	case "$(uci -q get 'firewall.@defaults[0].auto_includes')" in
+		0|no|off|false|disabled)
+			log_err "UDP Full Cone requires the firewall option 'auto_includes', which is turned off."
+			return 1
+			;;
+	esac
 	[ -n "$SNAT_EIF_SERVICES" ] || return 0
 	case "$usage" in
 		*--eif-cgroups*) ;;
@@ -1323,7 +1337,6 @@ validate_config() {
 				log_err "SNAT backend 'kmod' requires kmod-psnat (loaded) and psnat-ctl."
 				return 1
 			fi
-			! jp_ipoe_eif_enabled || validate_eif || return 1
 			;;
 		*)
 			log_err "Invalid SNAT backend '$SNAT_BACKEND': expected 'nft' or 'kmod'."
@@ -1347,7 +1360,8 @@ validate_config() {
 	fi
 
 	validate_interface_roles || return 1
-	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null
+	resolve_ipoe_firewall_zone "$WAN6_IFACE" "$MAPE_IFACE" >/dev/null || return 1
+	! jp_ipoe_eif_enabled || validate_eif
 }
 
 # A retained UCI prefix can itself produce routes and prefix assignments.
@@ -1881,7 +1895,7 @@ cmd_start() {
 			return 1
 		}
 		refresh_eif_rules || {
-			log_err "Settings are saved, but the UDP Full Cone firewall rules could not be loaded. Inbound UDP stays blocked. Fix the firewall and apply again."
+			log_err "Settings are saved, but the firewall could not load the change to the UDP Full Cone rules. Fix the firewall configuration and apply again."
 			return 1
 		}
 		apply_tcp_liberal || { log_err "TCP conntrack tuning failed."; return 1; }

@@ -788,7 +788,7 @@ msgstr "已启用（目标：%d，命中：%d，探索：%d，样本：%d）"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:646
 msgid "Passively time TCP handshakes and initial UDP replies (such as QUIC/HTTP3 and WireGuard) to high-latency destinations (>= 50 ms) and prefer faster MAP-E public ports per protocol using a 30-minute sliding window with adaptive exploit-explore selection (80% exploit when warmed). Adds zero extra probe traffic and works with software flow offloading and every UDP NAT type. Takes effect on Apply without restarting MAP-E."
-msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手与 UDP 首包回包延迟（涵盖 QUIC/HTTP3、WireGuard 等），按协议基于 30 分钟滑动窗口与自适应利用/探索策略（预热后 80% 利用）优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与软件 Flow Offload 和 各种 UDP NAT 类型兼容。点击“应用”后无需重启 MAP-E 即可生效。"
+msgstr "被动测量发往高延迟目标（>= 50 ms）的 TCP 握手与 UDP 首包回包延迟（涵盖 QUIC/HTTP3、WireGuard 等），按协议基于 30 分钟滑动窗口与自适应利用/探索策略（预热后 80% 利用）优先选择更快的 MAP-E 公网端口。不产生额外探测流量，与软件 Flow Offload 和各种 UDP NAT 类型兼容。点击“应用”后无需重启 MAP-E 即可生效。"
 
 #: htdocs/luci-static/resources/view/jp_ipoe/config.js:660
 msgid "UDP Ports Kept on MAP-E"
