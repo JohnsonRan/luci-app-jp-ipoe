@@ -15,7 +15,10 @@ firmware images; the SDK instructions below are for build checks.
 The [CI workflow](../.github/workflows/ci.yml) runs mock regressions and syntax
 checks, executes `tests/snat-collision.py`, `tests/mss-clamp.sh` and
 `tests/pppoe-return.sh` in isolated Linux network namespaces, and calls
-`openwrt-psnat`'s KVM VM workflow to test `tests/snat-backend-switch.py`.
+`openwrt-psnat`'s KVM VM workflow to test `tests/snat-backend-switch.py`. That
+workflow downloads a prebuilt VM kernel. While `openwrt-psnat` is still building a
+new one on `main`, the CI waits up to 30 minutes for it, instead of building the
+same kernel again.
 For manual package builds, use an SDK matching the target
 firmware and configured package feeds. The supported runtime baseline is OpenWrt
 25.12+ / SNAPSHOT with **Linux 6.12 or newer**. Kernel versions alone do not establish

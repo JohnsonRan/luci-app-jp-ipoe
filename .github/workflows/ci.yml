@@ -52,9 +52,39 @@ jobs:
       - name: Run isolated kernel PPPoE return routing check
         run: sudo sh tests/pppoe-return.sh
 
+  # vm-test.yml downloads the VM kernel that openwrt-psnat publishes from main.
+  # While a new one is still being built there, it would find none and build the
+  # same kernel again. If this gives up or cannot tell, vm-test.yml does just that.
+  vm-kernel:
+    name: Wait for the psnat VM kernel
+    needs: regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Wait while openwrt-psnat builds a VM kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API: repos/JohnsonRan/openwrt-psnat/actions
+        run: |
+          # Later jobs of the same run do not matter. A run without jobs is queued.
+          building() {
+            for run in $(gh api "$API/workflows/vm-kernel.yml/runs?branch=main&per_page=5" \
+                --jq '.workflow_runs[] | select(.status != "completed") | .id'); do
+              state="$(gh api "$API/runs/$run/jobs" --jq \
+                '[.jobs[] | select(.name | startswith("Build and publish VM kernel")) | .status][0] // "queued"')" || continue
+              [ "$state" = completed ] || { echo "Run $run: kernel job is $state"; return 0; }
+            done
+            return 1
+          }
+          for _ in $(seq 60); do
+            building || { echo "No VM kernel build in progress."; exit 0; }
+            sleep 30
+          done
+          echo "::warning::openwrt-psnat is still building its VM kernel; not waiting any longer."
+
   snat-vm:
     name: KVM kmod SNAT
-    needs: regression
+    needs: vm-kernel
     uses: JohnsonRan/openwrt-psnat/.github/workflows/vm-test.yml@main
     with:
       jp_ipoe_repository: ${{ github.repository }}
